@@ -1,16 +1,21 @@
 // All learning data, kept in one JSON file on this PC.
 
+import { sameWords } from "./compare.js";
 import { LANGUAGES } from "./languages.js";
 
 const DAY = 86_400_000;
 // Days until a card returns, by how many times in a row it was known.
 const INTERVALS = [0, 1, 3, 7, 16, 35, 80];
+/** Practices passed, each on a later day, after which a mistake counts as put right. */
+export const PASSES = 3;
 
 const emptyLanguage = () => ({
   level: null,
   goal: "",
   facts: [],
-  mistakes: [],
+  mistakes: [], // { pattern, said, better }, and once practised: passed (how often), due
+  settled: [], // mistakes put right by practice
+  people: [], // met in encounters: { name, role, met: [{ at, title, memory }] }
   focus: "",
   cards: [],
   sessions: [],
@@ -23,6 +28,8 @@ const empty = () => ({
   model: "gemma4:12b",
   rate: 0.9,
   handsFree: false,
+  sounds: true, // for right and wrong answers
+  motion: true, // the light and outline of the orb
   pause: 1500, // milliseconds of silence that end an answer
   browser: "edge", // where the program opens its window
   translations: true,
@@ -107,6 +114,42 @@ export const dueCards = (target, now = Date.now()) =>
 export function gradeCard(card, knew, now = Date.now()) {
   card.streak = knew ? Math.min(card.streak + 1, INTERVALS.length - 1) : 0;
   card.due = knew ? dayStart(INTERVALS[card.streak], now) : now;
+}
+
+const sameMistake = (a, b, id) => a.pattern.toLowerCase() === b.pattern.toLowerCase() || sameWords(a.better, b.better, id);
+
+/** Takes over a newly written list of mistakes, with the practice already done on those that stay. */
+export function updateMistakes(target, mistakes, id) {
+  const old = target.mistakes;
+  target.mistakes = mistakes.map((m) => {
+    const { passed, due } = old.find((o) => sameMistake(o, m, id)) ?? {};
+    return { ...m, ...(passed && { passed, due }) };
+  });
+}
+
+export const dueMistakes = (target, now = Date.now()) => target.mistakes.filter((m) => (m.due ?? 0) <= now);
+
+/**
+ * Records a practice. Returns { counted, settled, passed, due }: it does not count before
+ * the day it is due, and the mistake is settled, or put right, after enough passes.
+ */
+export function gradeMistake(target, mistake, passed, id, now = Date.now()) {
+  // A recap may have written the list anew in the meantime.
+  const mine = target.mistakes.find((m) => sameMistake(m, mistake, id));
+  if (!mine || (mine.due ?? 0) > now) return { counted: false, settled: false };
+  mine.passed = passed ? (mine.passed ?? 0) + 1 : 0;
+  mine.due = passed ? dayStart(INTERVALS[mine.passed], now) : now;
+  if (mine.passed < PASSES) return { counted: true, settled: false, passed: mine.passed, due: mine.due };
+  target.mistakes.splice(target.mistakes.indexOf(mine), 1);
+  target.settled.push({ pattern: mine.pattern, better: mine.better, at: now });
+  return { counted: true, settled: true };
+}
+
+/** Keeps what a person met in an encounter knows about the learner. */
+export function remember(target, { name, role }, meeting) {
+  let person = target.people.find((p) => p.name === name);
+  if (!person) target.people.push((person = { name, role, met: [] }));
+  person.met.push(meeting);
 }
 
 /** Days in a row with a conversation, in any language, up to today or yesterday. */
