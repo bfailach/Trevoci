@@ -1,0 +1,19 @@
+{
+  "name": "trevoci",
+  "version": "0.1.0",
+  "description": "Personal spoken tutor for Italian, French and Mandarin on Android",
+  "scripts": {
+    "test": "node --test test/unit.test.js",
+    "build": "./build.sh"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/figtree": "5.3.1",
+    "@fontsource/caprasimo": "5.3.1",
+    "esbuild": "0.28.2"
+  },
+  "private": true,
+  "type": "module"
+}

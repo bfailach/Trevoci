@@ -1,0 +1,9 @@
+node_modules/
+build/
+*.apk
+*.exe
+*.keystore
+*.jks
+password.txt
+data.json
+trevoci.log
