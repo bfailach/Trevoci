@@ -126,6 +126,9 @@ async function* lines(path, body, signal) {
   }
 }
 
+/** How fast the model wrote its last answer, in tokens a second. */
+export let lastSpeed = null;
+
 const CONTEXT = 8192;
 const OPTIONS = { num_ctx: CONTEXT, temperature: 0.4, num_predict: 1200 };
 
@@ -141,8 +144,10 @@ async function ask({ model, messages, schema, signal, onText, temperature }) {
     options: { ...OPTIONS, ...(temperature !== undefined && { temperature }) },
   }, signal)) {
     raw += line.message?.content ?? "";
-    if (line.done) reason = line.done_reason;
-    else onText?.(raw);
+    if (line.done) {
+      reason = line.done_reason;
+      if (line.eval_duration) lastSpeed = line.eval_count / (line.eval_duration / 1e9);
+    } else onText?.(raw);
   }
   if (reason !== "stop") throw new TutorError("The answer was cut off. Try again.");
   try {
@@ -231,4 +236,15 @@ async function download(path, body, onProgress) {
 /** Loads the model into memory ahead of the first conversation. */
 export async function warm(model) {
   for await (const _ of lines("/api/chat", { model, messages: [], keep_alive: "30m", options: OPTIONS }));
+}
+
+/**
+ * loaded: whether the model is in memory. layers: how many of its layers are on
+ * the graphics card and how many it has, or null if Ollama's log does not say.
+ */
+export async function performance(model) {
+  const response = await fetch("/performance");
+  if (!response.ok) throw new Error(`no performance figures: ${response.status}`);
+  const { loaded, ...rest } = await response.json();
+  return { loaded: loaded.includes(model), ...rest };
 }

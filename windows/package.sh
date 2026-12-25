@@ -16,7 +16,7 @@ trap 'rm -rf "$build"' EXIT
 app=$build/Trevoci/app
 mkdir -p "$app" "$build/Trevoci/node"
 
-cp -r main.mjs voices.mjs unpack.mjs web package.json package-lock.json "$app/"
+cp -r main.mjs voices.mjs unpack.mjs placement.mjs web package.json package-lock.json "$app/"
 (cd "$app" && npm ci --silent --omit=dev --os=win32 --cpu=x64)
 sed 's/$/\r/' Trevoci.cmd > "$build/Trevoci/Trevoci.cmd"
 sed 's/$/\r/' README.md > "$build/Trevoci/README.txt"

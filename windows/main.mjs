@@ -5,14 +5,15 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { placement } from "./placement.mjs";
 import * as voices from "./voices.mjs";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const PORT = 47813;
 const PAGE = `http://localhost:${PORT}`;
 const OLLAMA = "http://127.0.0.1:11434";
@@ -42,6 +43,8 @@ const routes = {
   "PUT /data": writeData,
   "GET /status": status,
   "GET /window": holdWindow,
+  "GET /performance": performance,
+  "POST /browser": switchBrowser,
   "GET /api/tags": passToOllama,
   "POST /api/chat": passToOllama,
   "POST /api/pull": passToOllama,
@@ -201,6 +204,34 @@ async function status(_, response) {
   json(response, { ollama, voices: voices.state() });
 }
 
+/** What the interface needs to tell whether the model runs on the graphics card. */
+async function performance(_, response) {
+  const get = (path) => fetch(OLLAMA + path, { signal: AbortSignal.timeout(3000) }).then((r) => r.json());
+  const [{ models }, { version }, log] = await Promise.all([get("/api/ps"), get("/api/version"), readLog()]);
+  json(response, { loaded: models.map((m) => m.name), version, ...log });
+}
+
+/**
+ * What Ollama's log says about the last model it loaded. The figures of
+ * /api/ps cannot be used: a model with a helper ("draft") model beside it is
+ * listed with the helper's size and its share of the graphics card.
+ */
+async function readLog() {
+  try {
+    const file = await open(join(local, "Ollama", "server.log"));
+    try {
+      const { size } = await file.stat();
+      const length = Math.min(size, 8 << 20);
+      const { buffer } = await file.read(Buffer.alloc(length), 0, length, size - length);
+      return placement(buffer.toString("utf8"));
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return placement("");
+  }
+}
+
 const ollamaAnswers = () =>
   fetch(`${OLLAMA}/api/version`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false);
 
@@ -245,12 +276,27 @@ async function quit() {
   process.exit(0);
 }
 
-/** Prefers Chrome, then Edge, because both offer speech recognition. */
-function openWindow() {
+/** Opens Trevoci in the other browser now, as chosen in Settings. */
+async function switchBrowser(request, response) {
+  const ask = await readJSON(request, 1 << 10);
+  if (!Object.hasOwn(BROWSERS, ask?.browser)) return answer(response, 400, "not a known browser");
+  openWindow(ask.browser);
+  answer(response, 204);
+}
+
+const BROWSERS = {
+  edge: "Microsoft\\Edge\\Application\\msedge.exe",
+  chrome: "Google\\Chrome\\Application\\chrome.exe",
+};
+
+const chosenBrowser = () => readFile(DATA, "utf8").then((data) => JSON.parse(data).browser, () => undefined);
+
+/** Both browsers recognize speech. Edge comes first, because it also has natural voices. */
+function openWindow(chosen) {
   if (process.env.TREVOCI_NO_WINDOW || process.platform !== "win32") return console.log(`Open ${PAGE}`);
-  const start = (path, ...args) => spawn(path, args, { detached: true, stdio: "ignore" }).on("error", (error) => console.error(`Open ${PAGE} in Chrome.`, error.message)).unref();
+  const start = (path, ...args) => spawn(path, args, { detached: true, stdio: "ignore" }).on("error", (error) => console.error(`Open ${PAGE} in Edge or Chrome.`, error.message)).unref();
   const roots = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map((name) => process.env[name]).filter(Boolean);
-  const browser = ["Google\\Chrome\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe"]
+  const browser = (chosen === "chrome" ? [BROWSERS.chrome, BROWSERS.edge] : [BROWSERS.edge, BROWSERS.chrome])
     .flatMap((file) => roots.map((root) => join(root, file)))
     .find(existsSync);
   if (browser) start(browser, `--app=${PAGE}`, "--window-size=1120,780");
@@ -260,7 +306,7 @@ function openWindow() {
 async function alreadyRunning() {
   const running = await fetch(`${PAGE}/status`, { signal: AbortSignal.timeout(3000) }).then((r) => r.headers.get("x-trevoci"), () => null);
   if (running === VERSION) {
-    openWindow();
+    openWindow(await chosenBrowser());
     process.exit(0);
   }
   console.error(running
@@ -283,7 +329,7 @@ server.on("error", (error) => {
   if (error.code === "EADDRINUSE") return alreadyRunning();
   throw error;
 });
-server.listen(PORT, "127.0.0.1", () => {
+server.listen(PORT, "127.0.0.1", async () => {
   startOllama();
-  openWindow();
+  openWindow(await chosenBrowser());
 });

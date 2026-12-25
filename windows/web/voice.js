@@ -1,34 +1,35 @@
 // Speech in, through the browser's own service, and speech out, through the
-// voices that Trevoci runs on this PC or, failing those, the browser's.
+// browser's natural voices or, failing those, voices that run on this PC.
 
 import { LANGUAGES } from "./languages.js";
 
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 export const canListen = Boolean(Recognition);
 
-// Learners pause mid-sentence, so wait this long after the last word.
-const SILENCE = 2200;
 
 const ERRORS = {
   "no-speech": "I heard nothing. Try again.",
   "audio-capture": "No microphone was found. Check it in Windows Settings, Sound.",
   "not-allowed": "Trevoci may not use the microphone. Click the icon at the left of the address or title bar and allow it.",
-  "service-not-allowed": "This browser does not allow speech recognition here. Try Chrome.",
+  "service-not-allowed": "This browser does not recognize speech here. Choose the other browser in Settings.",
   network: "The browser's speech recognition needs the internet. You can still type.",
-  "language-not-supported": "This browser cannot recognize this language. Try Chrome.",
+  "language-not-supported": "This browser does not recognize this language. Choose the other browser in Settings.",
 };
 
 let session = null;
 
-/** handlers: onListening, onPartial(text), onHeard(text), onError(message) */
-export function listen(language, handlers) {
+/**
+ * Records one utterance, which ends `pause` milliseconds after the last word.
+ * handlers: onListening, onPartial(text), onHeard(text), onError(message)
+ */
+export function listen(language, pause, handlers) {
   stopSpeaking();
   cancelListening();
   const recognition = new Recognition();
   const mine = (session = { recognition });
   let heard = "";
   let problem = "no-speech";
-  let silence;
+  let ending;
 
   recognition.lang = language;
   recognition.continuous = true;
@@ -39,12 +40,12 @@ export function listen(language, handlers) {
     const joint = language.startsWith("zh") ? "" : " ";
     heard = Array.from(event.results, (r) => r[0].transcript.trim()).join(joint).trim();
     handlers.onPartial(heard);
-    clearTimeout(silence);
-    silence = setTimeout(() => recognition.stop(), SILENCE);
+    clearTimeout(ending);
+    ending = setTimeout(() => recognition.stop(), pause);
   };
   recognition.onerror = (event) => (problem = event.error);
   recognition.onend = () => {
-    clearTimeout(silence);
+    clearTimeout(ending);
     if (session !== mine) return;
     session = null;
     if (heard) handlers.onHeard(heard);
@@ -67,32 +68,39 @@ export const isListening = () => session !== null;
 
 const normal = (tag) => tag.replace("_", "-").toLowerCase();
 
-// Edge marks its best voices "Natural"; Chrome's own are named "Google".
-const rank = (v) => (/natural/i.test(v.name) ? 0 : /google/i.test(v.name) ? 1 : 2);
+// Edge's "Natural" voices sound the most human. They run on Microsoft's servers,
+// free and without a key. These suit the tutors best, in this order.
+const isNatural = (v) => /natural/i.test(v.name) && !/undefined/i.test(v.name);
+const SUITED = { it: ["Isabella", "Elsa"], fr: ["Remy", "Henri"], zh: ["Xiaoxiao", "Xiaoyi"] };
 
-/** The name of the tutors' own voices, which run on this PC. */
+/** The name of the tutors' voices that run on this PC. */
 export const OWN = "Trevoci";
 let own = false;
 export const useOwnVoices = (ready) => (own = ready);
 
-/** The names of the voices for a language, best first. */
-export const voiceNames = (id) => [...(own ? [OWN] : []), ...browserVoices(id).map((v) => v.name)];
-
-const browserVoices = (id) =>
-  speechSynthesis
+function browserVoices(id) {
+  const suited = (v) => (SUITED[id].findIndex((name) => v.name.includes(name)) + 1 || 9);
+  const rank = (v) => (isNatural(v) ? suited(v) : /google/i.test(v.name) ? 10 : 11);
+  return speechSynthesis
     .getVoices()
-    .filter((v) => normal(v.lang) === normal(LANGUAGES[id].speech))
+    .filter((v) => normal(v.lang ?? "") === normal(LANGUAGES[id].speech) && !/undefined/i.test(v.name))
     .sort((a, b) => rank(a) - rank(b));
+}
+
+/** The names of the voices for a language, best first. */
+export function voiceNames(id) {
+  const all = browserVoices(id);
+  return [...all.filter(isNatural).map((v) => v.name), ...(own ? [OWN] : []), ...all.filter((v) => !isNatural(v)).map((v) => v.name)];
+}
+
+/** Whether this browser has a natural voice for every language. */
+export async function hasNaturalVoices() {
+  await loaded;
+  return Object.keys(LANGUAGES).every((id) => browserVoices(id).some(isNatural));
+}
 
 /** Calls back whenever the browser's list of voices changes; it loads late. */
 export const onVoices = (update) => speechSynthesis.addEventListener("voiceschanged", update);
-
-let turn = 0;
-let settle = null;
-
-// By sentence, because the first can be heard while the next is prepared, and
-// because Chrome cuts off its online voices after about 14 seconds.
-export const sentences = (text) => text.match(/[^.!?。！？…]+[.!?。！？…]*["'”’»]?\s*/g) ?? [text];
 
 // A browser's first list is always empty: asking for it is what loads the voices.
 const LOADING = 3000;
@@ -102,121 +110,179 @@ const loaded = new Promise((resolve) => {
   setTimeout(resolve, LOADING);
 });
 
-/** Resolves "done", "stopped", "failed" or "missing" (no voice for the language). */
-export async function speak(text, id, { rate, voiceName, onStart = () => {} }) {
-  stopSpeaking();
-  const mine = ++turn;
-  if (voiceName && voiceName !== OWN) await loaded;
-  if (turn !== mine) return "stopped";
-  if (own && !browserVoices(id).some((v) => v.name === voiceName)) {
-    const result = await speakHere(text, id, rate, mine, onStart);
-    if (result !== "failed") return result;
-  }
+/** Loads the tutor's own voice ahead of the first sentence, if it is the one in use. */
+export async function prepareVoice(id, voiceName) {
   await loaded;
-  if (turn !== mine) return "stopped";
-  const available = browserVoices(id);
-  const voice = available.find((v) => v.name === voiceName) ?? available[0];
-  if (!voice) return "missing";
-  return new Promise((resolve) => {
-    settle = resolve;
-    const queue = sentences(text);
-    let started = false;
-    const next = () => {
-      if (turn !== mine) return;
-      const part = queue.shift();
-      if (!part) return finish("done");
-      const u = new SpeechSynthesisUtterance(part);
-      u.voice = voice;
-      u.lang = voice.lang;
-      u.rate = rate;
-      u.onstart = () => {
-        if (turn !== mine || started) return;
-        started = true;
-        onStart();
-      };
-      u.onend = next;
-      u.onerror = () => turn === mine && finish("failed");
-      speak.current = u; // Chrome forgets utterances that nothing refers to
-      speechSynthesis.speak(u);
-    };
-    next();
-  });
+  if (choices(id, voiceName)[0] === OWN) askHere({ language: id, text: "" }).catch((error) => console.warn(error));
 }
 
-const ask = (body, signal) =>
-  fetch("/speak", { method: "POST", headers: { "content-type": "application/json", "x-trevoci": "1" }, body: JSON.stringify(body), signal });
+const sentences = (text) => text.match(/[^.!?。！？…]+[.!?。！？…]*["'”’»]?\s*/g) ?? [text];
 
-/** Loads the tutor's voice ahead of the first sentence. */
-export function prepareVoice(id) {
-  if (own) ask({ language: id, text: "" }).catch((error) => console.warn(error));
-}
-
-/** Joins a very short sentence, such as a greeting, to the next: alone it sounds clipped. */
-export function phrases(text) {
+/**
+ * Splits text into parts to be spoken one after another, so that the first can
+ * be heard while the rest is prepared. A very short sentence, such as a
+ * greeting, joins the next: alone it sounds clipped. While the text is still
+ * arriving, only the parts that can no longer change are returned.
+ */
+export function phrases(text, complete = true) {
+  const all = sentences(text);
+  if (!complete) all.pop();
   const parts = [];
   let short = "";
-  for (const sentence of sentences(text)) {
+  for (const sentence of all) {
     short += sentence;
     if (short.trim().length < (/\p{Script=Han}/u.test(short) ? 5 : 10)) continue;
     parts.push(short);
     short = "";
   }
-  if (short.trim()) parts.length ? (parts[parts.length - 1] += short) : parts.push(short);
+  if (complete && short.trim()) parts.length ? (parts[parts.length - 1] += short) : parts.push(short);
   return parts;
 }
 
-let player = null;
+let turn = 0;
+let silence = () => {}; // stops whatever is sounding now
 let making = null;
-
-async function speakHere(text, id, rate, mine, onStart) {
-  const { signal } = (making = new AbortController());
-  const make = async (part) => {
-    const response = await ask({ language: id, text: part, speed: rate }, signal);
-    if (!response.ok) throw new Error(`speaking failed: ${response.status}`);
-    return response.blob();
-  };
-  const parts = phrases(text);
-  try {
-    let next = make(parts[0]);
-    for (let i = 0; i < parts.length; i++) {
-      const sound = await next;
-      if (turn !== mine) return "stopped";
-      if (i + 1 < parts.length) {
-        next = make(parts[i + 1]);
-        next.catch(() => {}); // reported when it is awaited
-      }
-      await play(sound, () => i === 0 && turn === mine && onStart());
-      if (turn !== mine) return "stopped";
-    }
-    return "done";
-  } catch (error) {
-    if (turn !== mine) return "stopped";
-    console.warn(error);
-    return "failed";
-  }
-}
-
-function play(sound, onPlaying) {
-  const url = URL.createObjectURL(sound);
-  return new Promise((resolve, reject) => {
-    player = new Audio(url);
-    player.onplaying = onPlaying;
-    player.onended = player.onpause = resolve;
-    player.onerror = () => reject(new Error("the sound could not be played"));
-    player.play().catch(reject);
-  }).finally(() => URL.revokeObjectURL(url));
-}
-
-function finish(result) {
-  const resolve = settle;
-  settle = null;
-  resolve?.(result);
-}
 
 export function stopSpeaking() {
   turn++;
   making?.abort();
-  player?.pause();
   speechSynthesis.cancel();
-  finish("stopped");
+  silence();
+}
+
+/** The voices to try, in order: the chosen one, then the best of the others. */
+function choices(id, voiceName) {
+  const names = voiceNames(id);
+  return names.includes(voiceName) ? [voiceName, ...names.filter((name) => name !== voiceName)] : names;
+}
+
+/** Speaks a whole text. Resolves as `startSpeaking` does. */
+export function speak(text, id, options) {
+  const speech = startSpeaking(id, options);
+  speech.update(text, true);
+  return speech.result;
+}
+
+/**
+ * Speaks a text that may still be arriving. Call `update` with all of the text
+ * so far. `result` resolves "done", "stopped", "failed" or "missing" (no voice
+ * for the language).
+ */
+export function startSpeaking(id, { rate, voiceName, onStart = () => {} }) {
+  stopSpeaking();
+  const mine = turn;
+  const { signal } = (making = new AbortController());
+  const parts = [];
+  let taken = 0;
+  let complete = false;
+  let wake = () => {};
+
+  const update = (text, isComplete = false) => {
+    if (complete || turn !== mine) return;
+    for (const part of phrases(text.slice(taken), isComplete)) {
+      parts.push(part);
+      taken += part.length;
+    }
+    complete = isComplete;
+    wake();
+  };
+  /** Waits for a part to be known. Resolves undefined after the last. */
+  const partAt = async (i) => {
+    while (i >= parts.length && !complete && turn === mine) await new Promise((resolve) => (wake = resolve));
+    return parts[i];
+  };
+  signal.addEventListener("abort", () => wake());
+
+  let started = false;
+  const starts = () => {
+    if (started || turn !== mine) return;
+    started = true;
+    onStart();
+  };
+
+  const run = async () => {
+    await loaded;
+    const names = choices(id, voiceName);
+    if (!names.length) return "missing";
+    for (let i = 0; ; ) {
+      const part = await partAt(i);
+      if (turn !== mine) return "stopped";
+      if (part === undefined) return "done";
+      try {
+        if (names[0] === OWN) await playHere(part, id, rate, signal, starts, parts[i + 1]);
+        else await playInBrowser(part, browserVoices(id).find((v) => v.name === names[0]), rate, starts);
+        i++;
+      } catch (error) {
+        if (turn !== mine) return "stopped";
+        // An online voice fails without the internet, so carry on with the next.
+        console.warn(names[0], error);
+        names.shift();
+        if (!names.length) return "failed";
+      }
+      if (turn !== mine) return "stopped";
+    }
+  };
+  return { update, result: run() };
+}
+
+// How long a browser voice may take before it makes a sound.
+const PATIENCE = 6000;
+
+const playInBrowser = (text, voice, rate, onPlaying) =>
+  new Promise((resolve, reject) => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = voice;
+    u.lang = voice.lang;
+    u.rate = rate;
+    const late = setTimeout(() => {
+      speechSynthesis.cancel();
+      reject(new Error("the voice did not start"));
+    }, PATIENCE);
+    const over = (settle) => (value) => {
+      clearTimeout(late);
+      settle(value);
+    };
+    u.onstart = over(onPlaying);
+    u.onend = over(resolve);
+    u.onerror = over((event) => reject(new Error(event?.error ?? "the voice failed")));
+    silence = over(resolve);
+    playInBrowser.current = u; // Chrome forgets utterances that nothing refers to
+    speechSynthesis.speak(u);
+  });
+
+const askHere = (body, signal) =>
+  fetch("/speak", { method: "POST", headers: { "content-type": "application/json", "x-trevoci": "1" }, body: JSON.stringify(body), signal });
+
+let ahead = null; // { key, sound }: the next part, prepared while this one plays
+
+async function playHere(text, id, rate, signal, onPlaying, following) {
+  const make = async (part) => {
+    const response = await askHere({ language: id, text: part, speed: rate }, signal);
+    if (!response.ok) throw new Error(`speaking failed: ${response.status}`);
+    return response.blob();
+  };
+  const key = (part) => JSON.stringify([id, rate, part]);
+  const sound = await (ahead?.key === key(text) ? ahead.sound : make(text));
+  ahead = null;
+  if (signal.aborted) return;
+  if (following) {
+    ahead = { key: key(following), sound: make(following) };
+    ahead.sound.catch(() => {}); // reported when it is awaited
+  }
+  const url = URL.createObjectURL(sound);
+  const player = new Audio(url);
+  try {
+    await new Promise((resolve, reject) => {
+      player.onplaying = onPlaying;
+      player.onended = resolve;
+      player.onerror = () => reject(new Error("the sound could not be played"));
+      silence = () => {
+        player.pause();
+        resolve();
+      };
+      player.play().catch(reject);
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -21,6 +21,7 @@ const RECAP = { summary: "You talked about food with Lin Yue.", went_well: "You 
 let installed = false;
 let failNext = false;
 let turn = 0;
+let holdReply = Promise.resolve(); // keeps the first reply half written until released
 const requests = [];
 const ollama = createServer(async (request, response) => {
   let body = "";
@@ -44,14 +45,21 @@ const ollama = createServer(async (request, response) => {
     } else if (q.format) {
       const fields = Object.keys(q.format.properties);
       const answer = fields.includes("cards") ? RECAP : fields.includes("better") ? CHECK : TURNS[turn++];
-      for (const text of JSON.stringify(answer).match(/[\s\S]{1,9}/g)) say({ message: { content: text }, done: false });
-      say({ message: { content: "" }, done: true, done_reason: "stop" });
+      const parts = JSON.stringify(answer).match(/[\s\S]{1,9}/g);
+      for (const [i, text] of parts.entries()) {
+        if (answer.reply && i === 3) await holdReply;
+        say({ message: { content: text }, done: false });
+      }
+      say({ message: { content: "" }, done: true, done_reason: "stop", eval_count: 80, eval_duration: 2e9 });
     } else say({ done: true, done_reason: "load" });
   }
   response.end();
 }).listen(11434, "127.0.0.1");
 
 const home = mkdtempSync(join(tmpdir(), "trevoci-"));
+// The helper model's lines come last, and must not hide that the main one is split.
+mkdirSync(join(home, "Ollama"));
+writeFileSync(join(home, "Ollama", "server.log"), ["srv    load_model: loading model 'x'", "load_tensors: offloaded 20/49 layers to GPU", "load_tensors: offloaded 5/5 layers to GPU"].join("\r\n"));
 const app = spawn(process.execPath, ["main.mjs"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, APPDATA: home, LOCALAPPDATA: home, TREVOCI_NO_WINDOW: "1" } });
 const ended = new Promise((resolve) => app.on("exit", resolve));
 for (let i = 0; i < 50; i++) if (await fetch(`${PAGE}/status`).then(() => true, () => new Promise((r) => setTimeout(r, 100)))) break;
@@ -104,13 +112,23 @@ for (const id of ["it", "fr", "zh"]) {
   await shot(`3-home-${id}`);
 }
 
+assert.match(await page.textContent(".notice"), /only 20 of the language model's 49 layers/);
+
 failNext = true;
+let releaseReply;
+holdReply = new Promise((resolve) => (releaseReply = resolve));
 await page.click('.scenes [data-arg="free"]');
 await page.waitForSelector("text=out of memory");
 await tap("retry");
-await page.waitForSelector(".tutor .links");
+// The first sentence is spoken although the reply is only half written.
 await page.waitForSelector("#stage.talking");
-assert.deepEqual(await page.evaluate(() => spoken.at(-1)), ["你好！", "Google 普通话"]);
+assert.deepEqual(await page.evaluate(() => spoken), [["你好！我刚下班，饿死了。", "Google 普通话"]]);
+assert.equal(await page.locator(".tutor .links").count(), 0);
+releaseReply();
+await page.waitForSelector(".tutor .links");
+await page.evaluate(() => utterance.onend());
+await page.waitForFunction(() => spoken.length === 2);
+assert.equal(await page.evaluate(() => spoken[1][0]), "你今天吃了什么？");
 await shot("4-talking");
 
 // The learner interrupts with the space bar and pauses mid-sentence.
@@ -146,7 +164,15 @@ await shot("9-progress");
 await page.click('.tabs [data-arg="settings"]');
 await page.click('.languages [data-arg="it"]');
 assert.equal(await page.inputValue("#voice"), "Elsa Online (Natural)");
+await page.waitForSelector("text=Only 20 of the language model's 49 layers");
+await page.waitForSelector("text=40 tokens a second");
+await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+await tap("report");
+await page.waitForSelector("text=Report copied");
+assert.match(await page.evaluate(() => navigator.clipboard.readText()), /20\/49 layers[\s\S]*offloaded 20\/49/);
 await shot("10-settings");
+await page.locator("#browser").scrollIntoViewIfNeeded();
+await shot("10-settings-more");
 
 const saved = JSON.parse(readFileSync(join(home, "Trevoci", "data.json"), "utf8"));
 assert.deepEqual(saved.languages.zh.facts, ["Likes noodles."]);
@@ -193,7 +219,7 @@ await page.click('.scenes [data-arg="free"]');
 await page.waitForSelector("#stage.talking");
 await page.waitForSelector("#stage.idle");
 assert.deepEqual(asked.filter((a) => a.text).map((a) => a.text), ["你好！我刚下班，饿死了。", "你今天吃了什么？"]);
-assert.deepEqual(await page.evaluate(() => spoken), []);
+assert.deepEqual(await page.evaluate(() => spoken), []); // the own voice is preferred to one that is not natural
 await page.click('[data-do="replay"]');
 await page.waitForSelector("#stage.talking");
 await page.keyboard.press("Space");
@@ -210,6 +236,23 @@ await small.emulateMedia({ colorScheme: "dark" });
 await small.goto(PAGE);
 await small.waitForSelector(".scenes");
 await shot("11-narrow-dark", small);
+// An answer given while the reply is still being written waits for it.
+turn = 0;
+holdReply = new Promise((resolve) => (releaseReply = resolve));
+await small.click('.languages [data-arg="zh"]');
+await small.click('.scenes [data-arg="free"]');
+await small.waitForSelector("#stage.talking");
+await small.fill("#typed", "我吃了面条");
+await small.press("#typed", "Enter");
+await small.waitForSelector("#stage.thinking");
+const before = requests.length;
+await small.waitForTimeout(200);
+assert.equal(requests.length, before);
+releaseReply();
+await small.waitForSelector("text=面条很好");
+const answered = requests.slice(before).find((r) => r.format?.properties.reply);
+assert.deepEqual(answered.messages.slice(-2).map((m) => m.role), ["assistant", "user"]);
+
 for (const p of [page, small]) assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
 assert.deepEqual(problems, []);
 await browser.close();

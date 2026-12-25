@@ -4,6 +4,14 @@ import * as store from "../web/store.js";
 import { compare, sameWords } from "../web/compare.js";
 import { partialField, recent, systemPrompt } from "../web/tutor.js";
 import { SCENES } from "../web/languages.js";
+import { placement } from "../placement.mjs";
+
+// voice.js asks the browser for its voices as soon as it is loaded.
+globalThis.window = {};
+globalThis.speechSynthesis = Object.assign(new EventTarget(), {
+  getVoices: () => [["it-IT", "Google italiano"], ["it-IT", "Microsoft undefined Online (Natural) - undefined"], ["it-IT", "Microsoft Elsa Online (Natural) - Italian (Italy)"], ["it-IT", "Microsoft Isabella Online (Natural) - Italian (Italy)"]].map(([lang, name]) => ({ lang, name })),
+});
+const voice = await import("../web/voice.js");
 
 test("a reply is readable at every cut of the stream", () => {
   const said = 'Dit "où"\n你好 \\ fin';
@@ -71,4 +79,32 @@ test("a damaged backup changes nothing", () => {
   assert.throws(() => store.importData("{}"));
   assert.throws(() => store.importData("nonsense"));
   assert.equal(store.exportData(), before);
+});
+
+test("natural voices come first, then the tutor's own", () => {
+  voice.useOwnVoices(true);
+  assert.deepEqual(voice.voiceNames("it").map((name) => name.split(" ")[1] ?? name), ["Isabella", "Elsa", voice.OWN, "italiano"]);
+});
+
+test("a reply is cut into the same phrases however it arrives", () => {
+  const text = "Ciao! Come stai oggi? Io sono stanca... Ho lavorato fino a tardi. E tu?";
+  assert.deepEqual(voice.phrases(text), ["Ciao! Come stai oggi? ", "Io sono stanca... ", "Ho lavorato fino a tardi. E tu?"]);
+  const spoken = [];
+  let taken = 0;
+  for (let end = 1; end <= text.length; end++) {
+    for (const part of voice.phrases(text.slice(taken, end), false)) {
+      spoken.push(part);
+      taken += part.length;
+    }
+  }
+  spoken.push(...voice.phrases(text.slice(taken)));
+  assert.equal(spoken.join(""), text);
+  assert.equal(spoken[0], "Ciao! Come stai oggi? ");
+});
+
+test("the log tells where the main model runs, not its helper", () => {
+  const load = (main) => `srv    load_model: loading model 'a'\r\nload_tensors: offloaded ${main}/49 layers to GPU\r\nload_tensors: offloaded 5/5 layers to GPU\r\n`;
+  assert.deepEqual(placement(load(49) + load(20)).layers, [20, 49]);
+  assert.deepEqual(placement(load(20) + load(49)).layers, [49, 49]);
+  assert.equal(placement("").layers, null);
 });

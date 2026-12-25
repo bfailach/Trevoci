@@ -1,20 +1,22 @@
 # Trevoci for Windows
 
 A personal spoken tutor for Italian, French and Mandarin. The language model
-and the tutors' voices run on this PC, so there is no account, key or fee. The tutors,
+runs on this PC, so there is no account, key or fee. The tutors,
 artwork, scenes and prompts are original.
 
 ## Set up
 
 1. Update the graphics driver with AMD Software: Adrenalin Edition.
 2. Install Ollama from <https://ollama.com/download/windows>. No account is needed.
-3. Install Google Chrome if it is missing. Trevoci opens in Chrome because its speech
-   recognition is the most dependable, and falls back to Edge.
+3. Nothing else is needed. Trevoci opens in Microsoft Edge, which has the most natural
+   voices for the three languages, free and without a key. Settings can switch it to
+   Google Chrome.
 4. Extract the whole zip into a folder, then open `Trevoci.cmd` there. Windows may ask you
    to confirm, because the file came from the internet. A small text window stays open
    behind Trevoci while it runs.
-5. Press Download when Trevoci offers the language model (about 8 GB, once), and again for
-   the tutors' voices (about 0.5 GB, once).
+5. Press Download when Trevoci offers the language model (about 8 GB, once).
+   The tutors also have voices that run on this PC (about 0.5 GB, once). They sound less
+   natural and are only needed in Chrome or without the internet. Settings downloads them.
 6. Allow the microphone when the browser asks.
 
 Press the space bar or the microphone button to speak. Close the window to finish: the
@@ -22,20 +24,24 @@ program ends half a minute later and frees the graphics card.
 
 ## If something is wrong
 
-- **Answers take more than about ten seconds.** During a conversation, run `ollama ps` in
-  a terminal. The PROCESSOR column should say 100% GPU. If it says CPU, update the AMD
-  driver and restart Ollama. Otherwise close games and other programs that use the
-  graphics card, or choose the faster model in Settings.
-- **A language stays silent.** In Settings, download the tutors' own voices and choose
-  the tutor's own voice for that language. No Windows voice is needed.
+- **Answers are slow.** Settings, Performance says how many of the model's layers run on
+  the graphics card and how long the last reply took. If some layers run on the processor,
+  close games and other programs that use the card, update the AMD driver and Ollama, and
+  restart the PC, or choose the smaller model. Do not rely on `ollama ps`: with a model that
+  has a helper model, it can say 100% GPU when that is not so.
+- **A voice sounds artificial.** In Settings, choose one whose name contains Natural. Only
+  Edge offers them, and they need the internet.
+- **Trevoci does not understand you in Edge.** In Settings, change the browser to Chrome.
+- **A language stays silent.** In Settings, download the tutors' own voices. No Windows
+  voice is needed.
 - **Trevoci does not open.** The text window says why.
 
 ## What leaves this PC
 
-The conversation with the language model does not. Speech does: Chrome sends the microphone
-audio to Google to recognize it. In Edge, Microsoft takes that place. Typing instead of
-speaking keeps your side on the PC. The tutors' own voices send nothing, but a browser voice
-chosen in Settings may send the tutor's sentences to be spoken.
+The conversation with the language model does not. Speech does: Edge sends the microphone
+audio to Microsoft to recognize it, and the tutor's sentences to speak them. In Chrome,
+Google takes that place. For privacy, type instead of speaking and choose the tutor's voice
+"on this PC" in Settings. Those send nothing.
 
 Learning data is in `%APPDATA%\Trevoci\data.json`. Trevoci accepts connections only from
 this PC.
@@ -54,6 +60,7 @@ in `node/`, which runs the readable code in `app/`:
 
 - `main.mjs` is the server that only this PC can reach.
 - `voices.mjs` and `unpack.mjs` download the tutors' voices and speak with them.
+- `placement.mjs` reads from Ollama's log how much of the model is on the graphics card.
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
   `store.js` (learning data), `compare.js` (say it again), `stage.js` (drawings).
 

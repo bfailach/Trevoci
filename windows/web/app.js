@@ -1,6 +1,6 @@
 import { LANGUAGES, LEVELS, SCENES } from "./languages.js";
 import * as store from "./store.js";
-import { MODELS, OPENING, TutorError, check, downloadModel, downloadVoices, partialField, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
+import { MODELS, OPENING, TutorError, check, downloadModel, downloadVoices, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
 import { compare } from "./compare.js";
 import * as voice from "./voice.js";
 import { stage } from "./stage.js";
@@ -16,6 +16,8 @@ let view = "setup";
 let setup = { state: "checking" };
 let ownVoices = "unavailable"; // the tutors' own: "ready", "missing" or "unavailable"
 let skipVoices = false;
+let pace = null; // how long the last reply took: { words, sound, speed }
+let engine = null; // where the model runs, as last reported
 let talk = null; // the conversation in progress
 let recap = null; // { busy, error, result } for the conversation just finished
 let review = null; // { shown } while going through cards
@@ -72,6 +74,32 @@ const nav = () => `<nav class="tabs">${[
 const languageBar = () => `<div class="languages">${Object.entries(LANGUAGES).map(([id, l]) =>
   `<button data-do="language" data-arg="${id}" aria-pressed="${id === store.state.current}">${l.name}</button>`).join("")}</div>`;
 
+const isSlow = () => engine?.loaded && engine.layers && engine.layers[0] < engine.layers[1];
+const placed = () => `${engine.layers[0]} of the language model's ${engine.layers[1]} layers`;
+
+const SLOW_ADVICE = "Close games and other programs that use the card, update the AMD driver and Ollama, then restart the PC. If that changes nothing, choose the smaller language model.";
+
+function performanceText() {
+  if (!engine) return "Checking where the language model runs.";
+  if (!engine.loaded) return "The language model is not loaded. It loads when a conversation starts.";
+  if (!engine.layers) return "The language model is loaded, but Ollama's log does not say where it runs.";
+  return isSlow() ? `Only ${placed()} run on the graphics card. The rest run on the processor, which is slow. ${SLOW_ADVICE}` : "The language model runs entirely on the graphics card.";
+}
+
+const paceText = () => (pace?.sound ? `Last reply: first words after ${pace.words.toFixed(1)} s, voice after ${pace.sound.toFixed(1)} s${pace.speed ? `, ${Math.round(pace.speed)} tokens a second` : ""}.` : "");
+
+/** Looks up where the model runs, and shows it if the current screen does. */
+async function checkEngine() {
+  try {
+    engine = await modelPerformance(store.state.model);
+  } catch (error) {
+    return console.warn("No performance figures:", error);
+  }
+  if (view === "home") return render();
+  const box = view === "settings" && $("#engine");
+  if (box) box.textContent = performanceText();
+}
+
 const levelOptions = (chosen) => Object.entries(LEVELS).map(([id, label]) =>
   `<option value="${id}" ${id === chosen ? "selected" : ""}>${id} · ${label}</option>`).join("");
 
@@ -86,7 +114,7 @@ function home() {
     : `${p.pending ? `<div class="stack"><p>Your last conversation has no recap yet.</p><button class="quiet" data-do="finishRecap">Write the recap</button></div>` : ""}
       ${p.focus ? `<p><b>Next to practise:</b> ${esc(p.focus)}</p>` : ""}
       <div class="scenes">${SCENES.map((s) => `<button data-do="talk" data-arg="${s.id}"><b>${s.title}</b><span class="soft small">${s.goal}</span></button>`).join("")}</div>`;
-  return `${languageBar()}<div class="page">${stage(store.state.current, `${l.tutor}, your ${l.name} tutor, in ${l.place}`)}
+  return `${languageBar()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}<div class="page">${stage(store.state.current, `${l.tutor}, your ${l.name} tutor, in ${l.place}`)}
     <div class="body"><div><h1 lang="${l.speech}">${l.hello}</h1><p class="soft">${l.tutor}, ${l.place}${p.level ? `. Level ${p.level}` : ""}</p></div>${start}</div></div>${nav()}`;
 }
 
@@ -182,11 +210,16 @@ function settingsScreen() {
     <label>${current().name} level<select id="setLevel" data-change="level">${p.level ? "" : `<option value="" selected disabled>Not set</option>`}${levelOptions(p.level)}</select></label>
     <label>Why you are learning ${current().name}<input id="setGoal" data-change="goal" maxlength="200" value="${esc(p.goal)}"></label>
     <label>Speaking speed<select id="rate" data-change="rate">${[[0.7, "Slow"], [0.9, "Unhurried"], [1, "Normal"], [1.15, "Fast"]].map(([v, n]) => `<option value="${v}" ${v === s.rate ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <label>Your answer ends after a silence of<select id="pause" data-change="pause">${[[1000, "1 second"], [1500, "1.5 seconds"], [2200, "2.2 seconds"], [3500, "3.5 seconds"]].map(([v, n]) => `<option value="${v}" ${v === s.pause ? "selected" : ""}>${n}</option>`).join("")}</select></label>
     <label class="check"><input id="handsFree" type="checkbox" data-change="handsFree" ${s.handsFree ? "checked" : ""}>Hands-free: listen as soon as the tutor stops</label>
     <label>${current().name} voice<select id="voice" data-change="voice">${voiceOptions()}</select></label>
     <button class="quiet" data-do="tryVoice">Hear this voice</button>
     ${ownVoices === "missing" ? `<button class="quiet" data-do="downloadVoices">Download the tutors' own voices, ${VOICES_SIZE}</button>` : ""}
     <label>Language model<select id="model" data-change="model">${Object.entries(MODELS).map(([id, m]) => `<option value="${id}" ${id === s.model ? "selected" : ""}>${m.name} · ${m.note}</option>`).join("")}</select></label>
+    <div class="stack"><h2>Browser</h2><p class="small soft">Edge has the most natural voices, and they need the internet. If it does not understand your speech, use Chrome.</p>
+      <label>Open Trevoci in<select id="browser" data-change="browser">${[["edge", "Microsoft Edge"], ["chrome", "Google Chrome"]].map(([v, n]) => `<option value="${v}" ${v === s.browser ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+    <div class="stack"><h2>Performance</h2><p id="engine">${performanceText()}</p>${pace ? `<p class="soft">${paceText()}</p>` : ""}
+      <button class="quiet" data-do="report">Copy a performance report</button></div>
     <div class="stack"><h2>Your data</h2><p class="small soft">The language model, the tutors' own voices and your learning data stay on this PC. The browser's speech recognition sends your voice to Google or Microsoft, and its online voices send them the tutor's words.</p>
       <button class="quiet" data-do="backup">Copy a backup</button>
       <form class="stack" data-submit="restore"><label>Restore from a backup<textarea id="backup" name="backup" rows="3" placeholder="Paste the backup text"></textarea></label><button class="quiet">Replace my data with this backup</button></form>
@@ -195,8 +228,8 @@ function settingsScreen() {
 
 const voiceOptions = () => {
   const all = voice.voiceNames(store.state.current);
-  if (!all.length) return `<option>None installed</option>`;
-  return all.map((name) => `<option value="${esc(name)}" ${name === store.state.voices[store.state.current] ? "selected" : ""}>${name === voice.OWN ? `${current().tutor}'s own voice` : esc(name)}</option>`).join("");
+  if (!all.length) return `<option>None yet</option>`;
+  return all.map((name) => `<option value="${esc(name)}" ${name === store.state.voices[store.state.current] ? "selected" : ""}>${name === voice.OWN ? `${current().tutor}, on this PC` : esc(name)}</option>`).join("");
 };
 
 let eraseArmed = false;
@@ -259,16 +292,30 @@ const live = (t) => talk === t;
 
 const noVoice = () => toast(`${current().tutor} has no voice yet. Download it in Settings.`);
 
-async function say(text, rate = store.state.rate) {
+/** Speaks in the current conversation. Returns { update, result }, as `voice.startSpeaking` does. */
+function startSaying(rate = store.state.rate, onStart = () => {}) {
   const t = talk;
   const { current: id, voices } = store.state;
-  const result = await voice.speak(text, id, { rate, voiceName: voices[id], onStart: () => live(t) && setMood("talking") });
-  if (live(t)) {
-    if (t.mood === "talking") setMood("idle");
-    if (result === "missing") noVoice();
-  }
-  return result;
+  const speech = voice.startSpeaking(id, {
+    rate,
+    voiceName: voices[id],
+    onStart: () => {
+      if (!live(t)) return;
+      onStart();
+      setMood("talking");
+    },
+  });
+  const result = speech.result.then((how) => {
+    if (live(t)) {
+      if (t.mood === "talking") setMood("idle");
+      if (how === "missing") noVoice();
+    }
+    return how;
+  });
+  return { ...speech, result };
 }
+
+const say = (text, rate) => startSaying(rate).update(text, true);
 
 function sayOlder(text, rate) {
   if (voice.isListening()) return;
@@ -279,12 +326,17 @@ function sayOlder(text, rate) {
 async function tutorAnswers() {
   const t = talk;
   t.problem = "";
+  t.failed = false;
   t.showHint = false;
   t.follow = true;
   setMood("thinking");
+  const mine = t.lines.findLast((x) => x.who === "me");
   const item = { who: "tutor", text: "", ready: false };
-  let spoken = null;
+  let speech = null;
   let added = false;
+  const asking = performance.now();
+  const since = () => (performance.now() - asking) / 1000;
+  const mypace = {};
 
   const onText = (raw) => {
     if (!live(t)) return;
@@ -293,34 +345,43 @@ async function tutorAnswers() {
     if (!added) {
       t.lines.push(item);
       added = true;
+      mypace.words = since();
+      speech = startSaying(undefined, () => {
+        mypace.sound = since();
+        pace = mypace;
+      });
     }
     item.text = reply.value;
-    // Start speaking before the translation and correction have arrived.
-    if (reply.complete && !spoken) spoken = say(reply.value);
+    // The first sentence is spoken while the rest is still being written.
+    speech.update(reply.value, reply.complete);
     refreshTalk();
   };
 
   try {
     const asked = [...t.messages];
-    const value = await tutorTurn({ ...request(t.abort.signal), system: t.system, messages: asked, onText });
+    t.reply = tutorTurn({ ...request(t.abort.signal), system: t.system, messages: asked, onText });
+    const value = await t.reply;
     if (!live(t)) return;
+    mypace.speed = lastSpeed;
     t.messages.push({ role: "assistant", content: value.reply });
     Object.assign(item, { text: value.reply, pinyin: value.pinyin, translation: value.translation, hint: value.hint, ready: true });
     if (!added) t.lines.push(item);
-    const mine = t.lines.findLast((x) => x.who === "me");
     if (mine) correct(t, mine, asked);
     t.done ||= value.scene_done;
     if (t.mood === "thinking") t.mood = "idle";
     refreshTalk();
-    const result = await (spoken ?? say(value.reply));
+    speech ??= startSaying();
+    speech.update(value.reply, true);
+    const result = await speech.result;
     if (live(t) && result === "done" && store.state.handsFree && voice.canListen && t.mood === "idle" && !$("#typed").value) listenForAnswer();
   } catch (error) {
     if (!live(t) || error.name === "AbortError") return;
     voice.stopSpeaking();
     if (added) t.lines.splice(t.lines.indexOf(item), 1);
     if (!(error instanceof TutorError)) console.error(error);
+    t.failed = true;
     t.problem = error instanceof TutorError ? error.message : "Something went wrong. Try again.";
-    setMood("idle");
+    setMood(voice.isListening() ? t.mood : "idle");
   }
 }
 
@@ -335,9 +396,14 @@ async function correct(t, mine, messages) {
   }
 }
 
-function answer(text) {
-  talk.lines.push({ who: "me", text });
-  talk.messages.push({ role: "user", content: text });
+async function answer(text) {
+  const t = talk;
+  t.lines.push({ who: "me", text });
+  setMood("thinking");
+  // The learner may answer the first sentence before the reply is all written.
+  await t.reply?.catch(() => {}); // tutorAnswers reports its failure
+  if (!live(t)) return;
+  t.messages.push({ role: "user", content: text });
   tutorAnswers();
 }
 
@@ -346,7 +412,7 @@ function record(use) {
   const t = talk;
   t.partial = "";
   t.problem = "";
-  voice.listen(current().speech, {
+  voice.listen(current().speech, store.state.pause, {
     onListening: () => live(t) && setMood("listening"),
     onPartial: (text) => {
       if (!live(t)) return;
@@ -368,7 +434,7 @@ function record(use) {
 }
 
 // A failed turn leaves the learner's words waiting for an answer.
-const awaitingTutor = () => talk.messages.at(-1).role === "user";
+const awaitingTutor = () => talk.failed;
 
 function listenForAnswer() {
   if (awaitingTutor()) return toast("Press Try again first.");
@@ -449,12 +515,14 @@ async function checkSetup() {
   }
   if (state === "stopped") return showSetup("missing", "Ollama did not start. Open it from the Start menu, then try again.");
   if (state !== "ready") return showSetup(state);
-  if (ownVoices === "missing" && !skipVoices) return showSetup("no-voices");
   voice.useOwnVoices(ownVoices === "ready");
-  voice.prepareVoice(store.state.current);
+  if (ownVoices === "missing" && !skipVoices && !(await voice.hasNaturalVoices())) return showSetup("no-voices");
+  prepareVoice();
   go("home");
-  warm(store.state.model).catch((error) => toast(error.message));
+  warm(store.state.model).then(checkEngine, (error) => toast(error.message));
 }
+
+const prepareVoice = () => voice.prepareVoice(store.state.current, store.state.voices[store.state.current]);
 
 function showSetup(state, error) {
   setup = { state, error };
@@ -484,11 +552,13 @@ const actions = {
     review = null;
     eraseArmed = false;
     go(id);
+    if (id === "settings") checkEngine();
   },
   language: (id) => {
     voice.stopSpeaking();
     store.state.current = id;
     store.save();
+    prepareVoice();
     review = null;
     eraseArmed = false;
     render();
@@ -540,6 +610,21 @@ const actions = {
     render();
   },
   tryVoice: () => hear(current().hello),
+  report: async () => {
+    await checkEngine();
+    const { model, voices, current: id } = store.state;
+    const lines = [
+      `Model: ${model}, ${!engine?.loaded ? "not loaded" : engine.layers ? `${engine.layers.join("/")} layers on the graphics card` : "loaded, placement unknown"}`,
+      `Ollama: ${engine?.version ?? "no answer"}`,
+      `Voice: ${voices[id] ?? voice.voiceNames(id)[0] ?? "none"} (${id})`,
+      paceText() || "No reply measured yet.",
+      `Browser: ${navigator.userAgent}`,
+      `Processor threads: ${navigator.hardwareConcurrency}`,
+      ...(engine?.lines ?? []),
+    ];
+    await navigator.clipboard.writeText(lines.join("\n"));
+    toast("Report copied. It holds no conversations.");
+  },
   backup: async () => {
     await navigator.clipboard.writeText(store.exportData());
     toast("Backup copied. Paste it into a file and keep it somewhere safe.");
@@ -594,7 +679,18 @@ const changes = {
     store.state.model = v;
     checkSetup();
   },
-  voice: (v) => (store.state.voices[store.state.current] = v),
+  voice: (v) => {
+    store.state.voices[store.state.current] = v;
+    prepareVoice();
+  },
+  pause: (v) => (store.state.pause = Number(v)),
+  browser: (v) => {
+    store.state.browser = v;
+    store.save();
+    fetch("/browser", { method: "POST", headers: { "x-trevoci": "1" }, body: JSON.stringify({ browser: v }) })
+      .then(() => toast(`Trevoci is opening in ${v === "edge" ? "Edge" : "Chrome"}. You can close this window.`))
+      .catch((error) => console.warn(error));
+  },
   rate: (v) => (store.state.rate = Number(v)),
   handsFree: (_, box) => (store.state.handsFree = box.checked),
   level: (v) => (store.lang().level = v),
