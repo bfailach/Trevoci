@@ -26,6 +26,24 @@ const MANNERS = [
   "formal and polite", "easily distracted", "sure of being right", "embarrassed", "curious about foreigners", "a little hard of hearing",
 ];
 
+// What can go wrong halfway. The model makes the one that is drawn fit its scene.
+const COMPLICATIONS = [
+  "the other person has misunderstood something from the start", "what was agreed turns out to be impossible", "the other person suddenly has very little time",
+  "something important has been left somewhere else", "the price or the conditions have changed", "a third person has just called and wants something different",
+  "it turns out that the learner has the wrong day, place or person", "the other person changes their mind", "something breaks at the worst moment",
+  "the other person asks for a favour in return", "somebody else was here first", "the other person admits that they caused the problem",
+  "the rain, the noise or a crowd makes the first plan useless", "only half of what is needed is there",
+];
+
+// First names for the people met. They suit the voice in which the tutor of the language plays them.
+const NAMES = {
+  it: ["Ornella", "Ilaria", "Teresa", "Fiamma", "Lucia", "Ginevra", "Marisa", "Noemi", "Carlotta", "Rosanna", "Elide", "Viola"],
+  fr: ["Lucien", "Karim", "Théo", "Gaspard", "Yves", "Idriss", "Marius", "Olivier", "Sami", "Étienne", "Bruno", "Noël"],
+  zh: ["小雨", "陈静", "王芳", "阿梅", "李娜", "周敏", "小雪", "赵琳", "孙悦", "阿兰", "何洁", "唐宁"],
+};
+
+const RETURNS = 0.4; // how often a random encounter is with somebody met before
+
 const decks = new Map();
 
 /** Draws from a shuffled deck, so that nothing returns before everything has been used. */
@@ -41,4 +59,21 @@ function draw(all) {
   return decks.get(all).pop();
 }
 
-export const ingredients = () => ({ where: draw(PLACES), what: draw(EVENTS), manner: draw(MANNERS) });
+const pick = (all) => all[Math.floor(Math.random() * all.length)];
+
+/** What to make a scene of. Nobody in `known`, a list of names, is given as a new person. */
+export function ingredients(id, known = []) {
+  const free = NAMES[id].filter((name) => !known.includes(name));
+  return { where: draw(PLACES), what: draw(EVENTS), manner: draw(MANNERS), complication: draw(COMPLICATIONS), name: pick(free.length ? free : NAMES[id]) };
+}
+
+/** Sometimes picks somebody met before, but not the person met last if there is a choice. */
+export function whoReturns(people, chance = Math.random) {
+  if (!people.length || chance() >= RETURNS) return null;
+  const last = (person) => person.met.at(-1).at;
+  const others = [...people].sort((a, b) => last(a) - last(b)).slice(0, Math.max(1, people.length - 1));
+  return others[Math.floor(chance() * others.length)];
+}
+
+/** How many answers the learner gives before the complication. */
+export const complicationAfter = () => 2 + Math.floor(Math.random() * 2);
