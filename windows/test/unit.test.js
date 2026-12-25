@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as store from "../web/store.js";
 import { compare, sameWords } from "../web/compare.js";
 import { partialField, recent, systemPrompt } from "../web/tutor.js";
+import { mark } from "../web/stage.js";
 import { SCENES } from "../web/languages.js";
 import { placement } from "../placement.mjs";
 
@@ -29,6 +30,15 @@ test("comparison marks only the missing words", () => {
   assert.deepEqual(marks("Vorrei un caffè, per favore.", "vorrei caffè per favore", "it"), ["un"]);
   assert.deepEqual(marks("J’ai mangé à l’école.", "j'ai mangé à l'école", "fr"), []);
   assert.deepEqual(marks("我想喝咖啡。", "我要喝咖啡", "zh"), ["想"]);
+});
+
+test("only the words that a correction changes are out of focus", () => {
+  const off = (said, better, id) => mark(said, compare(said, better, id)).map((p) => (p.off ? `[${p.text}]` : p.text)).join("");
+  assert.equal(off("Ieri ho andato al mercato.", "Ieri sono andato al mercato.", "it"), "Ieri [ho] andato al mercato.");
+  assert.equal(off("我有两个猫，个个可爱。", "我有两只猫，个个可爱。", "zh"), "我有两[个]猫，个个可爱。");
+  assert.equal(off("Un café, un thé", "Un café, du thé", "fr"), "Un café, [un] thé");
+  assert.equal(off("我吃面条昨天", "我昨天吃面条", "zh"), "我吃面条[昨天]");
+  assert.equal(off("我买苹果", "我买了苹果", "zh"), "我买苹果");
 });
 
 test("punctuation, capitals and accents are not mistakes, words are", () => {

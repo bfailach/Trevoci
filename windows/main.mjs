@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { placement } from "./placement.mjs";
 import * as voices from "./voices.mjs";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const PORT = 47813;
 const PAGE = `http://localhost:${PORT}`;
 const OLLAMA = "http://127.0.0.1:11434";
@@ -34,6 +34,7 @@ const TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".webp": "image/webp",
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
 };
@@ -89,6 +90,8 @@ async function sendFile(pathname, response) {
   }
   const type = TYPES[extname(path)];
   if (!path.startsWith(WEB + sep) || !type || !existsSync(path)) return answer(response, 404, "not found");
+  // Pictures and fonts are asked for on every screen, and must not flicker.
+  if (/^(image\/webp|font)/.test(type)) response.setHeader("Cache-Control", "private, max-age=3600");
   answer(response, 200, await readFile(path), type);
 }
 
@@ -299,7 +302,7 @@ function openWindow(chosen) {
   const browser = (chosen === "chrome" ? [BROWSERS.chrome, BROWSERS.edge] : [BROWSERS.edge, BROWSERS.chrome])
     .flatMap((file) => roots.map((root) => join(root, file)))
     .find(existsSync);
-  if (browser) start(browser, `--app=${PAGE}`, "--window-size=1120,780");
+  if (browser) start(browser, `--app=${PAGE}`, "--window-size=1280,820");
   else start("rundll32", "url.dll,FileProtocolHandler", PAGE);
 }
 

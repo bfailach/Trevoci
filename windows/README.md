@@ -1,8 +1,8 @@
 # Trevoci for Windows
 
 A personal spoken tutor for Italian, French and Mandarin. The language model
-runs on this PC, so there is no account, key or fee. The tutors,
-artwork, scenes and prompts are original.
+runs on this PC, so there is no account, key or fee. One glass mask speaks for the three
+tutors: Nerina, Bastien and Lin Yue. The tutors, artwork, scenes and prompts are original.
 
 ## Set up
 
@@ -62,7 +62,9 @@ in `node/`, which runs the readable code in `app/`:
 - `voices.mjs` and `unpack.mjs` download the tutors' voices and speak with them.
 - `placement.mjs` reads from Ollama's log how much of the model is on the graphics card.
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
-  `store.js` (learning data), `compare.js` (say it again), `stage.js` (drawings).
+  `store.js` (learning data), `compare.js` (say it again), `stage.js` (the mask).
+  The pictures in `mask/` were rendered beforehand, so that the mask takes almost nothing
+  from the graphics card, which the language model needs.
 
 To work on it, with Node.js 22 or later:
 

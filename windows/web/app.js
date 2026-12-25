@@ -3,7 +3,7 @@ import * as store from "./store.js";
 import { MODELS, OPENING, TutorError, check, downloadModel, downloadVoices, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
 import { compare } from "./compare.js";
 import * as voice from "./voice.js";
-import { stage } from "./stage.js";
+import { mark, stage } from "./stage.js";
 
 const app = document.getElementById("app");
 const toastBox = document.getElementById("toast");
@@ -61,15 +61,17 @@ function setupScreen() {
       <button class="quiet" data-do="skipVoices">Use the browser's voices for now</button>`,
     downloading: `<h1>Downloading</h1><progress id="progress" max="100" value="${total ? (done / total) * 100 : 0}"></progress><p class="soft" id="amount">${amount(done, total)}</p><p>Keep this window open. If it stops, start it again.</p>`,
   }[state];
-  return `<div class="page">${stage("it", "Nerina", ["missing", "no-model", "no-voices"].includes(state) ? "idle" : "thinking")}<div class="body">${error ? `<p class="problem">${esc(error)}</p>` : ""}${inside}</div></div>`;
+  return `${header()}<div class="page">${stage(["missing", "no-model", "no-voices"].includes(state) ? "idle" : "thinking")}<div class="body">${error ? `<p class="problem">${esc(error)}</p>` : ""}${inside}</div></div>`;
 }
 
-const nav = () => `<nav class="tabs">${[
+const header = (inside = "") => `<header class="bar"><b class="logo">trevoci</b>${inside}</header>`;
+
+const nav = () => header(`<nav class="tabs">${[
   ["home", "Talk"],
   ["review", `Review${store.dueCards(store.lang()).length ? ` (${store.dueCards(store.lang()).length})` : ""}`],
   ["progress", "Progress"],
   ["settings", "Settings"],
-].map(([id, label]) => `<button data-do="go" data-arg="${id}" ${view === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>`;
+].map(([id, label]) => `<button data-do="go" data-arg="${id}" ${view === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>`);
 
 const languageBar = () => `<div class="languages">${Object.entries(LANGUAGES).map(([id, l]) =>
   `<button data-do="language" data-arg="${id}" aria-pressed="${id === store.state.current}">${l.name}</button>`).join("")}</div>`;
@@ -106,23 +108,27 @@ const levelOptions = (chosen) => Object.entries(LEVELS).map(([id, label]) =>
 function home() {
   const l = current();
   const p = store.lang();
-  const start = !p.level
-    ? `<form class="stack" data-submit="begin">
+  const due = store.dueCards(p).length;
+  const start = p.level
+    ? `<div class="scenes">${SCENES.filter((s) => s.id !== "free").map((s) => `<button data-do="talk" data-arg="${s.id}"><b>${s.title}</b><span class="soft small">${s.goal}</span></button>`).join("")}</div>`
+    : `<form class="stack" data-submit="begin">
         <label>Your ${l.name} level<select id="level" name="level">${levelOptions("A1")}</select></label>
         <label>Why are you learning it? (optional)<input id="goal" name="goal" maxlength="200" autocomplete="off"></label>
-        <button class="primary">Meet ${l.tutor}</button></form>`
-    : `${p.pending ? `<div class="stack"><p>Your last conversation has no recap yet.</p><button class="quiet" data-do="finishRecap">Write the recap</button></div>` : ""}
-      ${p.focus ? `<p><b>Next to practise:</b> ${esc(p.focus)}</p>` : ""}
-      <div class="scenes">${SCENES.map((s) => `<button data-do="talk" data-arg="${s.id}"><b>${s.title}</b><span class="soft small">${s.goal}</span></button>`).join("")}</div>`;
-  return `${languageBar()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}<div class="page">${stage(store.state.current, `${l.tutor}, your ${l.name} tutor, in ${l.place}`)}
-    <div class="body"><div><h1 lang="${l.speech}">${l.hello}</h1><p class="soft">${l.tutor}, ${l.place}${p.level ? `. Level ${p.level}` : ""}</p></div>${start}</div></div>${nav()}`;
+        <button class="primary">Meet ${l.tutor}</button></form>`;
+  return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}<div class="home">
+    <div class="hello"><h1 lang="${l.speech}">${l.hello}</h1><p class="soft">${l.tutor}, ${l.place}${p.level ? `. Level ${p.level}` : ""}</p>
+      ${p.level ? `<button class="primary" data-do="talk" data-arg="free">${MIC}Just talk</button>` : ""}
+      ${due ? `<button class="link" data-do="go" data-arg="review">${due} ${due === 1 ? "card" : "cards"} to review</button>` : ""}
+      ${p.pending ? `<p>Your last conversation has no recap yet.</p><button class="quiet" data-do="finishRecap">Write the recap</button>` : ""}
+      ${p.focus ? `<p><span class="tag">Next to practise</span>${esc(p.focus)}</p>` : ""}</div>
+    ${stage()}
+    ${start}</div>${languageBar()}`;
 }
 
 function talkScreen() {
-  const l = current();
   return `<div class="talk">
-    <div class="bar"><button data-do="leave">End</button><b>${talk.scene.title}</b><button data-do="translations">${store.state.translations ? "Hide" : "Show"} English</button></div>
-    ${stage(store.state.current, l.tutor, talk.mood)}
+    ${header(`<span class="soft">${talk.scene.title}</span><button data-do="translations">${store.state.translations ? "Hide" : "Show"} English</button><button class="quiet" data-do="leave">End</button>`)}
+    ${stage(talk.mood)}
     <div class="lines" id="lines">${talk.lines.map(line).join("")}</div>
     <div class="controls" id="controls">${controls()}</div></div>`;
 }
@@ -138,13 +144,17 @@ function line(item, index) {
     ${item.ready ? `<div class="links"><button data-do="replay" data-arg="${index}">Play again</button><button data-do="slow" data-arg="${index}">Slower</button></div>` : ""}</div>`;
 }
 
+/** What was said, with the words that the correction does not keep out of focus. */
+const blur = (said, better) => mark(said, compare(said, better, store.state.current)).map(({ text, off }) => (off ? `<span class="off">${esc(text)}</span>` : esc(text))).join("");
+
 function correction(fix, index) {
   const tries = fix.result
     ? `<p lang="${current().speech}">${fix.result.map((u) => `<span class="unit ${u.heard ? "" : "missed"}">${esc(u.text)}</span>`).join(store.state.current === "zh" ? "" : " ")}</p>
        <p class="small soft">${fix.result.every((u) => u.heard) ? "Every word was understood." : "Underlined parts were not recognized."}</p>`
     : "";
-  return `<div class="fix"><p class="said" lang="${current().speech}">${esc(fix.said)}</p>
-    <p class="better" lang="${current().speech}">${esc(fix.better)}</p>
+  const { said, better } = fix;
+  return `<div class="fix"><p class="tag">Out of focus</p><p class="said" lang="${current().speech}">${blur(said, better)}</p>
+    <p class="tag">In focus</p><p class="better" lang="${current().speech}">${esc(better)}</p>
     ${fix.pinyin ? `<p class="pinyin">${esc(fix.pinyin)}</p>` : ""}<p class="small">${esc(fix.why)}</p>${tries}
     <div class="links"><button data-do="hearFix" data-arg="${index}">Hear it</button>${voice.canListen ? `<button data-do="tryFix" data-arg="${index}">Say it</button>` : ""}</div></div>`;
 }
@@ -158,7 +168,7 @@ function controls() {
   return `
     ${t.problem ? `<div class="row"><p class="problem grow">${esc(t.problem)}</p><button class="quiet" data-do="retry">Try again</button></div>` : ""}
     ${t.showHint && last?.hint ? `<div class="hint"><p lang="${current().speech}"><b>${esc(last.hint.text)}</b></p>${last.hint.pinyin ? `<p class="pinyin">${esc(last.hint.pinyin)}</p>` : ""}<p class="small">${esc(last.hint.meaning)}</p></div>` : ""}
-    <p class="live soft" id="live">${esc(status)}</p>
+    <p class="live" id="live">${esc(status)}</p><div class="spectrum ${on ? "on" : ""}"></div>
     <div class="keys"><button class="quiet" data-do="hint" ${last?.hint && !busy ? "" : "disabled"}>Help me</button>
       ${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="mic" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${MIC}</button>` : "<span></span>"}
       <form class="type" data-submit="type"><input id="typed" name="typed" aria-label="Type your answer" placeholder="Or type" autocomplete="off" lang="${current().speech}" ${busy ? "disabled" : ""}><button class="quiet" ${busy ? "disabled" : ""}>Send</button></form></div>`;
@@ -174,7 +184,7 @@ function recapScreen() {
         <div><h2>Next time</h2><p>${esc(r.next_focus)}</p></div>
         ${r.cards.length ? `<div><h2>New cards</h2><ul>${r.cards.map((c) => `<li><b lang="${current().speech}">${esc(c.front)}</b> ${c.pinyin ? `<span class="pinyin">${esc(c.pinyin)}</span>` : ""}<br>${esc(c.back)}</li>`).join("")}</ul></div>` : ""}
         <button class="primary" data-do="go" data-arg="home">Done</button>`;
-  return `<div class="page">${stage(store.state.current, current().tutor, recap.busy ? "thinking" : "idle")}<div class="body">${inside}</div></div>${nav()}`;
+  return `${nav()}<div class="page">${stage(recap.busy ? "thinking" : "idle")}<div class="body">${inside}</div></div>`;
 }
 
 function reviewScreen() {
@@ -191,22 +201,22 @@ function reviewScreen() {
         ? `<div class="row"><button class="quiet grow" data-do="grade" data-arg="no">Again</button><button class="primary grow" data-do="grade" data-arg="yes">I knew it</button></div>`
         : `<button class="primary" data-do="show">Show meaning</button>`}`;
   }
-  return `${languageBar()}<div class="page"><div class="body">${inside}</div></div>${nav()}`;
+  return `${nav()}<div class="page">${stage()}<div class="body">${inside}</div></div>${languageBar()}`;
 }
 
 function progressScreen() {
   const p = store.lang();
-  return `${languageBar()}<div class="page"><div class="body"><h1>${current().name}</h1>
+  return `${nav()}<div class="page"><div class="body wide"><h1>${current().name}</h1>
     <div class="figures"><p><b>${store.streak()}</b>day streak</p><p><b>${store.minutesSince(p, 7)}</b>minutes this week</p><p><b>${p.cards.filter((c) => c.streak >= 3).length}</b>words settled</p></div>
-    <div><h2>Keeps going wrong</h2>${p.mistakes.length ? `<ul>${p.mistakes.map((m) => `<li><b>${esc(m.pattern)}</b><br><span class="said">${esc(m.said)}</span> ${esc(m.better)}</li>`).join("")}</ul>` : `<p class="soft">No recurring mistakes recorded.</p>`}</div>
+    <div class="columns"><div><h2>Keeps going wrong</h2>${p.mistakes.length ? `<ul>${p.mistakes.map((m) => `<li><b>${esc(m.pattern)}</b><br><span class="said">${blur(m.said, m.better)}</span><br>${esc(m.better)}</li>`).join("")}</ul>` : `<p class="soft">No recurring mistakes recorded.</p>`}</div>
     <div><h2>What ${current().tutor} remembers</h2>${p.facts.length ? `<ul>${p.facts.map((f, i) => `<li class="row"><span class="grow">${esc(f)}</span><button class="danger" data-do="forget" data-arg="${i}">Forget</button></li>`).join("")}</ul>` : `<p class="soft">Nothing yet.</p>`}</div>
-    <div><h2>Conversations</h2>${p.sessions.length ? `<ul>${p.sessions.slice(-10).reverse().map((s) => `<li><b>${esc(s.title)}</b> <span class="soft small">${store.localDay(s.at)}, ${Math.max(1, Math.round(s.minutes))} min</span>${s.summary ? `<br>${esc(s.summary)}` : ""}</li>`).join("")}</ul>` : `<p class="soft">None yet.</p>`}</div></div></div>${nav()}`;
+    <div><h2>Conversations</h2>${p.sessions.length ? `<ul>${p.sessions.slice(-10).reverse().map((s) => `<li><b>${esc(s.title)}</b> <span class="soft small">${store.localDay(s.at)}, ${Math.max(1, Math.round(s.minutes))} min</span>${s.summary ? `<br>${esc(s.summary)}` : ""}</li>`).join("")}</ul>` : `<p class="soft">None yet.</p>`}</div></div></div></div>${languageBar()}`;
 }
 
 function settingsScreen() {
   const s = store.state;
   const p = store.lang();
-  return `${languageBar()}<div class="page"><div class="body"><h1>Settings</h1>
+  return `${nav()}<div class="page"><div class="body wide"><h1>Settings</h1><div class="columns"><div class="stack">
     <label>${current().name} level<select id="setLevel" data-change="level">${p.level ? "" : `<option value="" selected disabled>Not set</option>`}${levelOptions(p.level)}</select></label>
     <label>Why you are learning ${current().name}<input id="setGoal" data-change="goal" maxlength="200" value="${esc(p.goal)}"></label>
     <label>Speaking speed<select id="rate" data-change="rate">${[[0.7, "Slow"], [0.9, "Unhurried"], [1, "Normal"], [1.15, "Fast"]].map(([v, n]) => `<option value="${v}" ${v === s.rate ? "selected" : ""}>${n}</option>`).join("")}</select></label>
@@ -216,6 +226,7 @@ function settingsScreen() {
     <button class="quiet" data-do="tryVoice">Hear this voice</button>
     ${ownVoices === "missing" ? `<button class="quiet" data-do="downloadVoices">Download the tutors' own voices, ${VOICES_SIZE}</button>` : ""}
     <label>Language model<select id="model" data-change="model">${Object.entries(MODELS).map(([id, m]) => `<option value="${id}" ${id === s.model ? "selected" : ""}>${m.name} · ${m.note}</option>`).join("")}</select></label>
+    </div><div class="stack">
     <div class="stack"><h2>Browser</h2><p class="small soft">Edge has the most natural voices, and they need the internet. If it does not understand your speech, use Chrome.</p>
       <label>Open Trevoci in<select id="browser" data-change="browser">${[["edge", "Microsoft Edge"], ["chrome", "Google Chrome"]].map(([v, n]) => `<option value="${v}" ${v === s.browser ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
     <div class="stack"><h2>Performance</h2><p id="engine">${performanceText()}</p>${pace ? `<p class="soft">${paceText()}</p>` : ""}
@@ -223,7 +234,7 @@ function settingsScreen() {
     <div class="stack"><h2>Your data</h2><p class="small soft">The language model, the tutors' own voices and your learning data stay on this PC. The browser's speech recognition sends your voice to Google or Microsoft, and its online voices send them the tutor's words.</p>
       <button class="quiet" data-do="backup">Copy a backup</button>
       <form class="stack" data-submit="restore"><label>Restore from a backup<textarea id="backup" name="backup" rows="3" placeholder="Paste the backup text"></textarea></label><button class="quiet">Replace my data with this backup</button></form>
-      <button class="danger" data-do="erase">${eraseArmed ? "Press again to erase everything" : "Erase all learning data"}</button></div></div></div>${nav()}`;
+      <button class="danger" data-do="erase">${eraseArmed ? "Press again to erase everything" : "Erase all learning data"}</button></div></div></div></div></div>${languageBar()}`;
 }
 
 const voiceOptions = () => {
@@ -237,7 +248,6 @@ let eraseArmed = false;
 const SCREENS = { setup: setupScreen, home, talk: talkScreen, recap: recapScreen, review: reviewScreen, progress: progressScreen, settings: settingsScreen };
 
 function render() {
-  document.documentElement.dataset.lang = store.state.current;
   app.innerHTML = SCREENS[view]();
   if (view === "talk") scrollDown();
 }

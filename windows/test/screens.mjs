@@ -95,6 +95,8 @@ await context.addInitScript(() => {
 const page = await context.newPage();
 page.on("pageerror", (e) => problems.push(String(e)));
 page.on("console", (m) => m.type() === "error" && !/500|speaking failed/.test(m.text()) && problems.push(m.text()));
+// Every picture and font must arrive.
+page.on("response", (r) => r.status() === 404 && problems.push(r.url()));
 const shot = (name, p = page) => p.screenshot({ path: `${out}/${name}.png` });
 const tap = (name) => page.click(`[data-do="${name}"]`);
 
@@ -117,7 +119,7 @@ assert.match(await page.textContent(".notice"), /only 20 of the language model's
 failNext = true;
 let releaseReply;
 holdReply = new Promise((resolve) => (releaseReply = resolve));
-await page.click('.scenes [data-arg="free"]');
+await page.click('[data-do="talk"][data-arg="free"]');
 await page.waitForSelector("text=out of memory");
 await tap("retry");
 // The first sentence is spoken although the reply is only half written.
@@ -215,7 +217,7 @@ await page.waitForSelector("text=Download the tutors' voices");
 await shot("12-voices");
 await tap("downloadVoices");
 await page.click('.languages [data-arg="zh"]');
-await page.click('.scenes [data-arg="free"]');
+await page.click('[data-do="talk"][data-arg="free"]');
 await page.waitForSelector("#stage.talking");
 await page.waitForSelector("#stage.idle");
 assert.deepEqual(asked.filter((a) => a.text).map((a) => a.text), ["你好！我刚下班，饿死了。", "你今天吃了什么？"]);
@@ -240,7 +242,7 @@ await shot("11-narrow-dark", small);
 turn = 0;
 holdReply = new Promise((resolve) => (releaseReply = resolve));
 await small.click('.languages [data-arg="zh"]');
-await small.click('.scenes [data-arg="free"]');
+await small.click('[data-do="talk"][data-arg="free"]');
 await small.waitForSelector("#stage.talking");
 await small.fill("#typed", "我吃了面条");
 await small.press("#typed", "Enter");
