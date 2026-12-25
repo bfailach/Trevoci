@@ -250,7 +250,8 @@ wav.write("RIFF"); wav.writeUInt32LE(36 + 8000, 4); wav.write("WAVEfmt ", 8); wa
 [1, 1].forEach((v, i) => wav.writeUInt16LE(v, 20 + 2 * i)); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
 wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(8000, 40);
 let voiceFails = false;
-let hearing = "missing";
+const hearing = { it: "missing", fr: "missing", zh: "missing" };
+let hearingFails = false;
 await context.route("**/status", (route) => route.fulfill({ json: { ollama: "running", voices, hearing } }));
 await context.route("**/voices", (route) => {
   voices = "ready";
@@ -283,17 +284,20 @@ await page.click('[data-do="replay"]');
 await page.waitForFunction(() => spoken.length > 0); // falls back to the browser
 await tap("leave");
 
-// Mandarin is recognized on this PC once that is downloaded, from the microphone's own sound.
+// Speech is recognized on this PC once that is downloaded, from the microphone's own sound.
 await context.grantPermissions(["microphone"]);
 await context.route("**/hearing", (route) => {
-  hearing = "ready";
+  const { language } = route.request().postDataJSON();
+  for (const id of language === "zh" ? ["zh"] : ["it", "fr"]) hearing[id] = "ready";
   return route.fulfill({ body: '{"digest":"hearing","total":163000000,"completed":80000000}\n' });
 });
 const heard = [];
-await context.route("**/hear", (route) => {
+const heardIn = new Set();
+await context.route("**/hear?*", (route) => {
+  heardIn.add(new URL(route.request().url()).searchParams.get("language"));
   const size = route.request().postDataBuffer()?.length ?? 0;
   if (size) heard.push(size);
-  if (hearing === "broken") return route.fulfill({ status: 500 });
+  if (hearingFails) return route.fulfill({ status: 500 });
   return route.fulfill({ json: { text: size ? "我吃了面条" : "", silence: heard.length < 4 ? 100 : 1600 } });
 });
 await page.reload();
@@ -309,13 +313,20 @@ await page.keyboard.press("Space");
 await page.waitForSelector("#live >> text=我吃了面条");
 await page.waitForSelector("text=面条很好"); // ends by itself after silence
 assert.equal(heard.length, 4);
+assert.deepEqual([...heardIn], ["zh"]);
 assert.ok(heard.every((size, i) => i === 0 || size > heard[i - 1]), "each recording holds all of the answer so far");
 await page.waitForSelector(".tutor .links");
-hearing = "broken";
+hearingFails = true;
 await page.keyboard.press("Space");
 await page.waitForSelector("text=Listening on this PC failed");
-hearing = "ready";
+hearingFails = false;
 await tap("leave");
+await page.click('.tabs [data-arg="home"]');
+await page.click('.languages [data-arg="fr"]');
+await page.click(".notice >> text=Download listening for this PC, 490 MB");
+await page.waitForSelector(".languages");
+await page.click('.languages [data-arg="it"]'); // one download serves both
+assert.equal(await page.locator(".notice >> text=Download listening").count(), 0);
 
 const small = await context.newPage();
 await small.setViewportSize({ width: 420, height: 700 });

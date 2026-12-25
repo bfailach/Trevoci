@@ -1,6 +1,6 @@
-// Recognizes spoken Mandarin on this PC, so that it does not depend on the
-// browser's online service. One model finds the speech in a recording, because
-// the other, which writes it down, invents words when it is given silence.
+// Recognizes speech on this PC, so that it does not depend on the browser's
+// online service. One model finds the speech in a recording, because those that
+// write it down invent words when they are given silence.
 
 import { copyFile } from "node:fs/promises";
 import { cpus } from "node:os";
@@ -8,12 +8,32 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as voices from "./voices.mjs";
 
-const MODEL = {
+const RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/";
+
+const CHINESE = {
   name: "hearing",
-  url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+  url: RELEASES + "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
   size: 163002883,
   sum: "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
+  settings: {
+    // Numbers stay in characters, as the tutor writes them.
+    senseVoice: { model: "hearing/model.int8.onnx", language: "zh", useInverseTextNormalization: 0 },
+    tokens: "hearing/tokens.txt",
+  },
 };
+// Knows 25 European languages and cannot be told which one it hears.
+const EUROPEAN = {
+  name: "hearing-european",
+  url: RELEASES + "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2",
+  size: 487805035,
+  sum: "daf0c8a415d98707b4d0815387d9fce02449725710f7447062578a5dd823d50b",
+  settings: {
+    transducer: { encoder: "hearing-european/encoder.int8.onnx", decoder: "hearing-european/decoder.int8.onnx", joiner: "hearing-european/joiner.int8.onnx" },
+    tokens: "hearing-european/tokens.txt",
+    modelType: "nemo_transducer",
+  },
+};
+const MODELS = { it: EUROPEAN, fr: EUROPEAN, zh: CHINESE };
 const DETECTOR = "silero_vad.onnx";
 
 const RATE = 16000; // samples a second
@@ -24,39 +44,44 @@ const AFTER = 0.3 * RATE;
 /** Call after `voices.prepare`, which chooses the working folder. */
 export const prepare = (folder) => copyFile(fileURLToPath(new URL(DETECTOR, import.meta.url)), join(folder, DETECTOR));
 
-/** "ready", "missing" or "unavailable". */
-export const state = () => (!voices.speech ? "unavailable" : voices.installed(MODEL) ? "ready" : "missing");
+export const knows = (language) => Object.hasOwn(MODELS, language);
 
-export const install = (report, signal) => voices.install(report, signal, [MODEL]);
+/** "ready", "missing" or "unavailable", for each language. */
+export const states = () =>
+  Object.fromEntries(Object.entries(MODELS).map(([language, model]) => [language, !voices.speech ? "unavailable" : voices.installed(model) ? "ready" : "missing"]));
 
-let engines;
+export const install = (language, report, signal) => voices.install(report, signal, [MODELS[language]]);
 
-const load = () =>
-  (engines ??= (async () => {
-    const recognizer = await voices.speech.OfflineRecognizer.createAsync({
-      featConfig: { sampleRate: RATE, featureDim: 80 },
-      modelConfig: {
-        // Numbers stay in characters, as the tutor writes them.
-        senseVoice: { model: "hearing/model.int8.onnx", language: "zh", useInverseTextNormalization: 0 },
-        tokens: "hearing/tokens.txt",
-        numThreads: Math.min(Math.max(cpus().length >> 1, 1), 4),
-        provider: "cpu",
-      },
-    });
-    const detector = new voices.speech.Vad({
-      sileroVad: { model: DETECTOR, threshold: 0.5, minSpeechDuration: 0.1, minSilenceDuration: 0.1, windowSize: WINDOW, maxSpeechDuration: 120 },
-      sampleRate: RATE,
-      numThreads: 1,
-      provider: "cpu",
-    }, 120);
-    return { recognizer, detector };
-  })().catch((error) => {
-    engines = undefined;
-    throw error;
-  }));
+let detector;
+let recognizer; // a promise of the one in use; the other is let go, to save memory
+let loaded;
+
+function recognizerFor(language) {
+  const model = MODELS[language];
+  if (loaded === model) return recognizer;
+  loaded = model;
+  const mine = voices.speech.OfflineRecognizer.createAsync({
+    featConfig: { sampleRate: RATE, featureDim: 80 },
+    modelConfig: { ...model.settings, numThreads: Math.min(Math.max(cpus().length >> 1, 1), 4), provider: "cpu" },
+  });
+  recognizer = mine;
+  mine.catch(() => {
+    if (recognizer === mine) loaded = undefined;
+  });
+  return mine;
+}
+
+const makeDetector = () =>
+  new voices.speech.Vad({
+    sileroVad: { model: DETECTOR, threshold: 0.5, minSpeechDuration: 0.1, minSilenceDuration: 0.1, windowSize: WINDOW, maxSpeechDuration: 120 },
+    sampleRate: RATE,
+    numThreads: 1,
+    provider: "cpu",
+  }, 120);
 
 /** Where speech begins and ends in a recording, in samples, or null if there is none. */
-function findSpeech(detector, samples) {
+function findSpeech(samples) {
+  detector ??= makeDetector();
   detector.reset();
   let first = -1;
   let last = -1;
@@ -73,15 +98,18 @@ function findSpeech(detector, samples) {
 /**
  * Writes down a recording: 16-bit samples, 16000 a second. `silence` is how many
  * milliseconds have passed since the last speech. An empty recording only loads
- * the models.
+ * the model.
  */
-export async function hear(recording) {
-  const { recognizer, detector } = await load();
+export async function hear(recording, language) {
+  const recognizer = await recognizerFor(language);
   const samples = Float32Array.from({ length: recording.length >> 1 }, (_, i) => recording.readInt16LE(i * 2) / 32768);
-  const speech = findSpeech(detector, samples);
+  const speech = findSpeech(samples);
   if (!speech) return { text: "", silence: 0 };
   const stream = recognizer.createStream();
   stream.acceptWaveform({ samples: samples.slice(Math.max(speech[0] - BEFORE, 0), speech[1] + AFTER), sampleRate: RATE });
   const { text } = await recognizer.decodeAsync(stream);
-  return { text: text.trim(), silence: Math.round(((samples.length - speech[1]) / RATE) * 1000) };
+  return { text: isForeign(text, language) ? "" : text.trim(), silence: Math.round(((samples.length - speech[1]) / RATE) * 1000) };
 }
+
+// A short, unclear word can come out in another alphabet. With more to go on, the same speech usually does not.
+export const isForeign = (text, language) => language !== "zh" && /[^\P{L}\p{Script=Latin}]/u.test(text);

@@ -7,8 +7,8 @@ const NOTHING = 8000; // gives up when nothing was said for this long
 const LONGEST = 60_000;
 
 /** Sends a recording, as 16-bit samples. An empty one only loads the recognizer. */
-export async function writeDown(recording, signal) {
-  const response = await fetch("/hear", { method: "POST", headers: { "content-type": "application/octet-stream", "x-trevoci": "1" }, body: recording, signal });
+export async function writeDown(language, recording, signal) {
+  const response = await fetch(`/hear?language=${language}`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-trevoci": "1" }, body: recording, signal });
   if (!response.ok) throw new Error(`listening failed: ${response.status}`);
   return response.json();
 }
@@ -18,7 +18,7 @@ export async function writeDown(recording, signal) {
  * ends `pause` milliseconds after the last word, or when `finish` is aborted.
  * `cancel` stops it without a result. Rejects if the microphone cannot be used.
  */
-export async function takeDown(pause, { cancel, finish, onListening, onPartial }) {
+export async function takeDown(language, pause, { cancel, finish, onListening, onPartial }) {
   const microphone = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
   let context;
   try {
@@ -41,7 +41,7 @@ export async function takeDown(pause, { cancel, finish, onListening, onPartial }
       await wait(BETWEEN, cancel, finish);
       const ending = finish.aborted;
       const lasted = (length / RATE) * 1000;
-      const { text, silence } = await writeDown(new Blob(parts), cancel);
+      const { text, silence } = await writeDown(language, new Blob(parts), cancel);
       if (text) onPartial(text);
       if (ending || lasted > LONGEST || (text ? silence >= pause : lasted > NOTHING)) return text;
     }
