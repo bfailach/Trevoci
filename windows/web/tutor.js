@@ -5,7 +5,7 @@
 
 import { LANGUAGES, LEVELS } from "./languages.js";
 import { sameWords } from "./compare.js";
-import { ingredients } from "./encounters.js";
+import { complicationAfter, ingredients } from "./encounters.js";
 import { FEELINGS } from "./stage.js";
 
 export const MODELS = {
@@ -36,9 +36,13 @@ const turnSchema = (chinese) =>
 
 const checkSchema = (chinese) => object({ better: text, ...(chinese && { pinyin: text }), why: text });
 
-const encounterSchema = object({ title: text, situation: text, role: text, goal: text });
+const encounterSchema = object({ title: text, situation: text, role: text, goal: text, complication: text, new_goal: text });
 
-const recapSchema = (chinese) =>
+const exercisesSchema = (chinese) => object({ exercises: { ...list(object({ english: text, answer: text, ...(chinese && { pinyin: text }) }), 4), minItems: 4 } });
+
+const verdictSchema = (chinese) => object({ better: text, ...(chinese && { pinyin: text }), why: text, fits: { type: "boolean" } });
+
+const recapSchema = (chinese, person) =>
   object({
     summary: text,
     went_well: text,
@@ -46,6 +50,7 @@ const recapSchema = (chinese) =>
     facts: list(text, 12),
     next_focus: text,
     cards: list(object({ front: text, ...(chinese && { pinyin: text }), back: text, example: text }), 6),
+    ...(person && { memory: text }),
   });
 
 const LEVEL_RULES = {
@@ -67,7 +72,7 @@ export function systemPrompt(id, profile, scene) {
     `Always reply in ${languageName(id)}. Their level is ${profile.level} (${LEVELS[profile.level]}). ${LEVEL_RULES[profile.level]}`,
     scene.id === "free" || scene.id === "story"
       ? `Talk as yourself. The aim: ${scene.goal} scene_done is always false.`
-      : `Play a scene set in ${l.place}. ${scene.situation ? `The learner was told: "${scene.situation}" Open the scene as that person would at that moment. ` : ""}You play ${scene.role}. The learner's aim: ${scene.goal} scene_done is true only once they have achieved all of it.`,
+      : `Play a scene set in ${l.place}. ${scene.situation ? `The learner was told: "${scene.situation}" Open the scene as that person would at that moment. ` : ""}You play ${scene.person ? `${scene.person.name}, ` : ""}${scene.role}. The learner's aim: ${scene.goal} scene_done is true only once they have achieved all of it.`,
     "The learner should do most of the talking. React to what they said, then ask one question. Never ask something they have already answered.",
     "The reply is read aloud. Write only spoken words: no emoji, markup, stage directions or lists.",
     "If the learner makes a mistake, do not mention it. Someone else corrects them.",
@@ -75,12 +80,23 @@ export function systemPrompt(id, profile, scene) {
     "feeling: how you react to what the learner has just said, not to your own question. sad is sympathy with bad news, touched is for something kind or sweet, proud is for something they managed to do or say well, annoyed only suits a scene. Choose calm when nothing stands out.",
     "translation: the reply in natural English. hint: one short answer the learner could give to your question, as the learner would say it, with its English meaning.",
   ];
+  if (scene.person?.met.length) lines.push(`You have met the learner before, and it matters now: ${memories(scene.person)} Show that you remember it, in your own words.`);
+  if (scene.complication) lines.push("At some point a note in brackets tells you about a complication. Until then let the scene unfold calmly, do not hint at it, and keep scene_done false.");
   if (chinese) lines.push("Write Chinese in simplified characters. pinyin is the tone-marked pinyin of the text beside it.");
   if (profile.goal) lines.push(`Why they are learning: ${profile.goal}`);
-  if (profile.focus) lines.push(`Give them chances to practise this, without announcing it: ${profile.focus}`);
+  const focus = scene.practise ?? profile.focus;
+  if (focus) lines.push(`Give them chances to practise this, without announcing it: ${focus}`);
   if (profile.facts.length) lines.push(`You remember about them: ${profile.facts.join(" ")}`);
   return lines.join("\n");
 }
+
+/** What somebody remembers of the last meetings. */
+export const memories = (person) => person.met.slice(-3).map((m) => m.memory).join(" ");
+
+/** The note that brings the complication into a scene. It follows the learner's words in their message. */
+export const complicationNote = (scene) => `
+
+(A note for you alone, not said by the learner: bring this in now, in your reply, as something that happens or that you say: ${scene.complication} React to the learner's words first if they need it. The learner must now also: ${scene.newGoal} From now on scene_done is true once they have dealt with this and the scene has come to an end.)`;
 
 const checkPrompt = (id, said) => `Stop the conversation for a moment and act as a careful ${languageName(id)} teacher. The learner now says, as written down by speech recognition:
 
@@ -139,7 +155,7 @@ export let lastSpeed = null;
 const CONTEXT = 8192;
 const OPTIONS = { num_ctx: CONTEXT, temperature: 0.4, num_predict: 1200 };
 
-async function ask({ model, messages, schema, signal, onText, temperature }) {
+async function ask({ model, messages, schema, signal, onText, temperature, length }) {
   let raw = "";
   let reason;
   for await (const line of lines("/api/chat", {
@@ -148,7 +164,7 @@ async function ask({ model, messages, schema, signal, onText, temperature }) {
     format: schema,
     think: false,
     keep_alive: "30m",
-    options: { ...OPTIONS, ...(temperature !== undefined && { temperature }) },
+    options: { ...OPTIONS, ...(temperature !== undefined && { temperature }), ...(length && { num_predict: length }) },
   }, signal)) {
     raw += line.message?.content ?? "";
     if (line.done) {
@@ -177,35 +193,92 @@ const withSystem = (system, messages) => [{ role: "system", content: system }, .
 export const tutorTurn = ({ id, system, messages, ...options }) =>
   ask({ ...options, messages: withSystem(system, messages), schema: turnSchema(id === "zh") });
 
-/** Corrects the last message. Resolves null when there was nothing to correct. */
-export async function check({ id, system, messages, ...options }) {
-  const said = messages.at(-1).content;
+/** Corrects `said`, the learner's words in the last message. Resolves null when there was nothing to correct. */
+export async function check({ id, system, messages, said, ...options }) {
   // The same beginning as the tutor turn, so the model has already read it.
   const asked = [...messages.slice(0, -1), { role: "user", content: checkPrompt(id, said) }];
   const value = await ask({ ...options, messages: withSystem(system, asked), schema: checkSchema(id === "zh"), temperature: 0 });
   return !value.better.trim() || sameWords(said, value.better, id) ? null : { said, ...value };
 }
 
-/** Makes up a chance encounter to play, in the shape of a scene of languages.js. */
-export async function inventEncounter({ id, profile, ...options }) {
-  const { where, what, manner } = ingredients();
+/**
+ * Makes up a chance encounter to play, in the shape of a scene of languages.js.
+ * `person`, if any, was met before. `practise`, if any, is a mistake to give chances for.
+ */
+export async function inventEncounter({ id, profile, person, practise, ...options }) {
+  const { where, what, manner, complication, name } = ingredients(id, profile.people.map((p) => p.name));
   const system = [
     `You invent short role-plays for one adult, an English speaker who practises speaking ${languageName(id)} at level ${profile.level} (${LEVELS[profile.level]}).`,
     `Make one believable chance encounter in ${LANGUAGES[id].place} out of the ingredients you receive: everyday, a little surprising, never violent, romantic or medical. The learner meets exactly one person. Change an ingredient if the scene makes no sense otherwise.`,
     "Write in plain English, and keep what the learner must say within reach of their level.",
     "title: two to four words. situation: one or two short sentences that tell the learner, as you, where they are and what has just happened. role: who the other person is and how they behave, in a few words that start with a or the, without a name.",
-    "goal: what the learner must achieve by talking, as one instruction with two or three parts, such as: Ask what happened, offer to help, and agree on where to meet.",
+    "goal: what the learner must achieve by talking, as one instruction with two parts, such as: Ask what happened, and agree on where to meet.",
+    "complication: one sentence on what goes wrong halfway, as an instruction to the actor who plays the other person. It makes the first plan fail. The title, situation and goal must not give it away. new_goal: what the learner must then do about it, as one short instruction, such as: Find another way to get the key today.",
+    ...(person ? ["The learner has met this person before. Let the new encounter follow from what happened then, so that how it ended has consequences now. Keep who they are, and remind the learner in the situation where they know each other from."] : []),
+    ...(practise ? ["Choose the situation and the goal so that the learner naturally needs the point of grammar or wording they are given to practise. Do not mention it."] : []),
   ].join("\n");
-  const value = await ask({
+  const who = person ? `The other person is ${person.name}, ${person.role}. What happened before: ${memories(person)}` : `The other person is called ${name} and is ${manner}.`;
+  const { new_goal: newGoal, ...value } = await ask({
     ...options,
     schema: encounterSchema,
     temperature: 0.9,
-    messages: [{ role: "system", content: system }, { role: "user", content: `Where: ${where}. What happens: ${what}. The other person is ${manner}.` }],
+    messages: [{ role: "system", content: system }, { role: "user", content: `Where: ${where}. What happens: ${what}. ${who} What goes wrong halfway: ${complication}.${practise ? ` To practise: ${practise}` : ""}` }],
   });
-  return { id: "random", ...value };
+  // The role continues a sentence wherever it is used.
+  value.role = person?.role ?? value.role.trim().replace(/\.$/, "").replace(/^(An?|The) /, (article) => article.toLowerCase());
+  return { id: "random", ...value, newGoal, after: complicationAfter(), practise, person: person ?? { name, role: value.role, met: [] } };
 }
 
-export function writeRecap({ id, profile, scene, turns, ...options }) {
+// ---- Practice -----------------------------------------------------------------
+
+/** Writes four sentences to translate that all need what the learner keeps getting wrong. */
+export async function writeExercises({ id, profile, mistake, ...options }) {
+  const language = languageName(id);
+  const system = [
+    `You write speaking exercises for one adult, an English speaker learning ${language} at level ${profile.level} (${LEVELS[profile.level]}).`,
+    `They keep making one mistake. Write four different short sentences for them to say in ${language}, each of which can only be said correctly by getting exactly that point right. Go from easy to harder, use everyday situations and common words, and vary the subject and the verb. Do not reuse the learner's own sentence.`,
+    `english: the sentence in natural English, without hints. answer: the most natural way to say it in ${language}, free of errors.${id === "zh" ? " Use simplified characters. pinyin is the tone-marked pinyin of answer." : ""}`,
+  ].join("\n");
+  const { exercises } = await ask({
+    ...options,
+    schema: exercisesSchema(id === "zh"),
+    messages: [{ role: "system", content: system }, { role: "user", content: `The mistake: ${mistake.pattern}\nThey said: ${mistake.said}\nCorrect is: ${mistake.better}` }],
+  });
+  return exercises.filter((x, i) => x.english.trim() && x.answer.trim() && exercises.findIndex((y) => sameWords(x.answer, y.answer, id)) === i);
+}
+
+/**
+ * Judges an answer to an exercise: { right, better, pinyin, why }. An answer in the
+ * expected words, or the old mistake said again, needs no model.
+ */
+export async function judge({ id, exercise, said, ...options }) {
+  const { english, answer, pinyin, mistake } = exercise;
+  if (sameWords(said, answer, id)) return { right: true, better: answer, pinyin, why: "" };
+  if (english === undefined && sameWords(said, mistake.said, id)) return { right: false, better: answer, pinyin, why: mistake.pattern };
+  const task = english === undefined ? `to correct their own sentence "${mistake.said}"` : `to say in ${languageName(id)}: "${english}"`;
+  const value = await ask({
+    ...options,
+    schema: verdictSchema(id === "zh"),
+    temperature: 0,
+    messages: [
+      { role: "system", content: `You are a careful ${languageName(id)} teacher who checks one spoken answer. It was written down by speech recognition, so ignore punctuation, capitals and spelling.` },
+      { role: "user", content: `The learner was asked ${task}
+One good answer: ${answer}
+The learner said: ${said}
+
+better: the learner's sentence with real errors of grammar or word choice corrected, changing as little as possible. If it is correct, copy it exactly, even if it differs from the good answer: another word, an added pronoun, a small extra detail, or the forms of a man or of a woman are not errors.${id === "zh" ? "\npinyin: the tone-marked pinyin of better." : ""}
+why: one short sentence in English that names the error and the rule, or empty if you changed nothing.
+fits: true if the learner's sentence says what was asked, whatever its errors. false if it means something else or is only a part of it.` },
+    ],
+  });
+  if (!value.fits) return { right: false, better: answer, pinyin, why: value.why || "That does not say quite what was asked." };
+  const right = !value.better.trim() || sameWords(said, value.better, id);
+  return { right, better: right ? said : value.better, pinyin: value.pinyin, why: right ? "" : value.why };
+}
+
+// ---- Recap --------------------------------------------------------------------
+
+export function writeRecap({ id, profile, scene, person, turns, ...options }) {
   const chinese = id === "zh";
   const system = [
     `You keep the learning record of one adult, an English speaker learning ${languageName(id)} at level ${profile.level}.`,
@@ -215,14 +288,16 @@ export function writeRecap({ id, profile, scene, turns, ...options }) {
     "mistakes: the updated list of recurring error patterns, most important first, taken from the record and the corrections only. Merge duplicates. Leave it empty if there are none.",
     "facts: the updated list of lasting facts the learner stated about themselves, as short English sentences. Has a sister in Lyon is a lasting fact. Worked late yesterday and Is tired are not, so leave such things out. Leave out health, money and other sensitive matters. Never include facts about the tutor.",
     "next_focus: one concrete thing to practise next time.",
+    ...(person ? [`memory: one or two short sentences in English on how it ended between the learner and ${person.name}, and what ${person.name} will remember about the learner: a promise, a favour, a quarrel, something they told. Write in the past tense and call them ${person.name} and the learner.`] : []),
     `cards: three to six useful words or short phrases from the transcript, not trivial for their level. front is in ${languageName(id)}, back is its English meaning, example is one short sentence in ${languageName(id)}.${chinese ? " pinyin is the tone-marked pinyin of front." : ""}`,
   ].join("\n");
-  const record = JSON.stringify({ mistakes: profile.mistakes, facts: profile.facts });
+  const record = JSON.stringify({ mistakes: profile.mistakes.map(({ pattern, said, better }) => ({ pattern, said, better })), facts: profile.facts });
   const transcript = turns.map((t) => `${t.who === "tutor" ? "Tutor" : t.fix ? "Learner (has a mistake)" : "Learner"}: ${t.text}`).join("\n");
   const fixes = turns.filter((t) => t.fix).map((t) => `"${t.fix.said}" should be "${t.fix.better}": ${t.fix.why}`).join("\n");
   return ask({
     ...options,
-    schema: recapSchema(chinese),
+    schema: recapSchema(chinese, person),
+    length: 2000,
     messages: [
       { role: "system", content: system },
       { role: "user", content: `Record: ${record}\n\nScene: ${scene.title}\n\nTranscript:\n${transcript.slice(-9000)}\n\nCorrections:\n${fixes || "none"}` },

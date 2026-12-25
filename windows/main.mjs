@@ -15,7 +15,7 @@ import { placement } from "./placement.mjs";
 import * as tones from "./tones.mjs";
 import * as voices from "./voices.mjs";
 
-const VERSION = "0.10.0";
+const VERSION = "0.11.0";
 const PORT = 47813;
 const PAGE = `http://localhost:${PORT}`;
 const OLLAMA = "http://127.0.0.1:11434";

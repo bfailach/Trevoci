@@ -29,6 +29,18 @@ program ends half a minute later and frees the graphics card.
 Random encounter, on the first screen, makes up an everyday situation to act out: who you
 meet, what has happened and what to achieve. Another one makes up the next.
 
+Halfway through an encounter something goes wrong, and the aim changes. The people you meet
+remember you: they may turn up again, and Progress lists them, with Meet again and Forget.
+
+Mistakes to practise, on the first screen and in Progress, takes one mistake that keeps coming
+back. You put your own sentence right, then say four new ones that need the same point. Only the
+first try counts, and four of five is a pass. After three passes on different days the mistake
+leaves the list.
+
+Listening practice keeps the tutor's words hidden until you answer. You can also write down
+what you heard and see what you missed; for Chinese, pinyin without tones will do. Hide text
+does the same in any conversation.
+
 The orb shows how the tutor takes what you say: happy, amused, surprised, curious, sad,
 worried, annoyed, confused, proud or touched. Its light and outline move with the mood.
 
@@ -82,7 +94,8 @@ in `node/`, which runs the readable code in `app/`:
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
   `microphone.js` and `recorder.js` (recording for the recognition on this PC),
   `store.js` (learning data), `compare.js` (say it again), `stage.js` (the orb and its
-  faces), `encounters.js` (what random encounters are made of).
+  faces), `encounters.js` (what random encounters are made of and who returns), `drill.js` (the
+  practice of a mistake).
   `orb-dawn.webp` was rendered beforehand, so that the orb takes almost nothing from the
   graphics card, which the language model needs.
   `glass.js` moves its light and outline with a small shader, and `sounds.js` makes the

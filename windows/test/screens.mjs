@@ -17,9 +17,11 @@ const TURNS = [
 ];
 const CHECK = { better: "我昨天吃了面条。", pinyin: "Wǒ zuótiān chī le miàntiáo.", why: "Time words go before the verb." };
 const ENCOUNTERS = [
-  { title: "The Wrong Suitcase", situation: "You are at the baggage belt. Someone is walking away with your suitcase, and theirs is still going round.", role: "a hurried traveller who is sure of being right", goal: "Stop them, describe your suitcase, and swap the two." },
-  { title: "One <Umbrella>", situation: "It pours at the bus stop.", role: "a shy student", goal: "Offer to share, and ask where they are going." },
+  { title: "The Wrong Suitcase", situation: "You are at the baggage belt. Someone is walking away with your suitcase, and theirs is still going round.", role: "a hurried traveller who is sure of being right", goal: "Stop them, and describe your suitcase.", complication: "The tag has come off.", new_goal: "Prove that it is yours." },
+  { title: "One <Umbrella>", situation: "It pours at the bus stop.", role: "a shy student", goal: "Offer to share, and ask where they are going.", complication: "The last bus has gone.", new_goal: "Find another way home." },
 ];
+const EXERCISES = { exercises: [["I bought tea yesterday.", "我昨天买了茶。"], ["She comes today.", "她今天来。"], ["We ate at home yesterday.", "我们昨天在家吃了饭。"], ["I work <tomorrow>.", "我明天工作。"]].map(([english, answer]) => ({ english, answer, pinyin: "pīnyīn" })) };
+const VERDICTS = { "我昨天买茶了": { better: "我昨天买茶了。", pinyin: "p", why: "", fits: true }, "她来今天": { better: "她今天来。", pinyin: "Tā jīntiān lái.", why: "Time words go before the verb.", fits: true }, "你好": { better: "你好。", pinyin: "p", why: "", fits: false } };
 const RECAP = { summary: "You talked about food with Lin Yue.", went_well: "You answered in a full sentence.", mistakes: [{ pattern: "Time word after the verb", said: "我吃面条昨天", better: "我昨天吃了面条。" }], facts: ["Likes noodles."], next_focus: "Put time words before the verb.", cards: [{ front: "面条", pinyin: "miàntiáo", back: "noodles", example: "我昨天吃了面条。" }] };
 
 let installed = false;
@@ -49,7 +51,7 @@ const ollama = createServer(async (request, response) => {
       say({ error: "out of memory" });
     } else if (q.format) {
       const fields = Object.keys(q.format.properties);
-      const answer = fields.includes("cards") ? RECAP : fields.includes("better") ? CHECK : fields.includes("role") ? ENCOUNTERS[invented++ % 2] : TURNS[turn++];
+      const answer = fields.includes("cards") ? { ...RECAP, ...(fields.includes("memory") && { memory: "The learner shared an <umbrella> and promised to call." }) } : fields.includes("exercises") ? EXERCISES : fields.includes("fits") ? VERDICTS[q.messages[1].content.match(/The learner said: (.*)/)[1]] : fields.includes("better") ? CHECK : fields.includes("role") ? ENCOUNTERS[invented++ % 2] : TURNS[turn++];
       const parts = JSON.stringify(answer).match(/[\s\S]{1,9}/g);
       for (const [i, text] of parts.entries()) {
         if (answer.reply && i === 3) await holdReply;
@@ -229,18 +231,108 @@ turn = 0;
 await tap("surprise");
 await page.waitForSelector("text=The Wrong Suitcase");
 await shot("13-encounter");
-await tap("surprise");
+await tap("another");
 await page.waitForSelector("text=One <Umbrella>");
 await tap("meet");
 await page.waitForSelector(".tutor .links");
 assert.match(requests.at(-1).messages[0].content, /It pours at the bus stop[\s\S]*a shy student/);
 await page.fill("#typed", "我吃了面条");
 await page.press("#typed", "Enter");
-await page.waitForSelector("#stage.proud"); // the aim is reached
+await page.waitForSelector("text=面条很好");
+// The first aim is reached early, which brings the complication and not yet the end.
+await page.waitForSelector(".tutor:last-child .links");
+assert.equal(await page.locator("#stage.proud").count(), 0);
+turn = 1;
+await page.fill("#typed", "我们一起走吧");
+await page.press("#typed", "Enter");
+await page.waitForSelector("#aim >> text=Find another way home.");
+await page.waitForFunction(() => document.querySelectorAll(".tutor .links").length === 3);
+await shot("14-complication");
+const sprung = requests.filter((r) => r.format?.properties.reply).at(-1).messages.at(-1).content;
+assert.match(sprung, /^我们一起走吧\n[\s\S]*The last bus has gone/);
+// The note does not reach the correction or the recap.
+assert.doesNotMatch(requests.at(-1).messages.at(-1).content, /last bus/);
+assert.equal(await page.locator("#stage.proud").count(), 0);
+turn = 1;
+await page.fill("#typed", "我叫出租车");
+await page.press("#typed", "Enter");
+await page.waitForSelector("#stage.proud"); // now the aim is reached
 await shot("14-aim-reached");
 await tap("leave");
 await page.waitForSelector("text=New cards");
+await page.waitForSelector("text=You shared an <umbrella> and promised to call");
 assert.match(requests.at(-1).messages[1].content, /Scene: One <Umbrella>/);
+assert.doesNotMatch(requests.at(-1).messages[1].content, /last bus/);
+
+// That person can be met again, and remembers.
+await page.click('.tabs [data-arg="progress"]');
+await shot("16-people");
+await tap("meetAgain");
+await page.waitForSelector("text=/You meet .+ again/");
+await shot("17-meet-again");
+assert.match(requests.at(-1).messages[1].content, /What happened before: The learner shared an <umbrella>/);
+turn = 0;
+await tap("meet");
+await page.waitForSelector(".tutor .links");
+assert.match(requests.at(-1).messages[0].content, /met the learner before[\s\S]*promised to call/);
+await tap("leave");
+
+// A mistake is practised: first the learner's own sentence, then new ones.
+await tap("practise");
+await page.waitForSelector("text=1 of 5");
+await shot("18-practise-own");
+await page.fill("#exercise", "我吃面条昨天");
+await page.press("#exercise", "Enter");
+await page.waitForSelector(".fix .better");
+await shot("19-practise-wrong");
+await tap("repeatExercise");
+await page.waitForSelector("#stage.listening");
+await page.evaluate(() => { hear("我昨天吃了面条"); recognition.stop(); });
+await page.waitForSelector(".fix >> text=Right");
+await page.keyboard.press("Enter"); // Next has the focus
+await page.waitForSelector("text=I bought tea yesterday.");
+await shot("20-practise-new");
+for (const [said, verdict] of [["我昨天买茶了", "Right"], ["她今天来", "Right"], ["我们昨天在家吃了饭", "Right"], ["我明天工作", "Right"]]) {
+  await page.fill("#exercise", said);
+  await page.press("#exercise", "Enter");
+  await page.waitForSelector(`.fix >> text=${verdict}`);
+  await tap("nextExercise");
+}
+await page.waitForSelector("text=4 of 5 right");
+await page.waitForSelector("text=Passed 1 of 3 times");
+await shot("21-practised");
+await tap("useIt");
+await page.waitForSelector("text=Your aim");
+assert.match(requests.at(-1).messages[1].content, /To practise: Time word after the verb/);
+await tap("go");
+assert.equal(await page.locator('[data-do="practise"]').count(), 0); // not due before tomorrow
+await page.click('.tabs [data-arg="progress"]');
+await tap("practiseThis");
+await page.waitForSelector("text=1 of 5");
+await tap("go");
+
+// In listening practice the words stay hidden until they are written down or answered.
+turn = 0;
+await tap("listening");
+await page.waitForSelector(".heard");
+assert.doesNotMatch(await page.textContent("#lines"), /你好|starving|Nǐ hǎo/);
+await shot("22-listening-hidden");
+await page.fill("#heard", "ni hao wo gang xiaban ni jintian chi le shenme");
+await page.press("#heard", "Enter");
+await page.waitForSelector(".dictation");
+assert.deepEqual(await page.locator(".dictation .missed").allTextContents(), ["è", "sǐ", "le"]);
+await shot("23-listening-written");
+await page.fill("#typed", "我吃了面条");
+await page.press("#typed", "Enter");
+await page.waitForSelector(".unread");
+await page.waitForSelector(".heard");
+assert.match(await page.textContent("#lines"), /你好/);
+await tap("hide");
+assert.match(await page.textContent("#lines"), /面条很好/);
+await tap("leave");
+await page.waitForSelector("text=New cards");
+await page.click('.tabs [data-arg="home"]');
+await shot("24-home");
 
 // The tutors' own voices: offered when missing, then used instead of the browser's.
 let voices = "missing";
