@@ -12,15 +12,20 @@ const [, , out] = process.argv;
 const PAGE = "http://localhost:47813";
 
 const TURNS = [
-  { reply: "你好！我刚下班，饿死了。你今天吃了什么？", pinyin: "Nǐ hǎo! Wǒ gāng xiàbān, è sǐ le. Nǐ jīntiān chī le shénme?", translation: "Hi! I just got off work and I'm starving. What did you eat today?", hint: { text: "我吃了面条。", pinyin: "Wǒ chī le miàntiáo.", meaning: "I ate noodles." }, scene_done: false },
-  { reply: "面条很好！辣不辣？", pinyin: "Miàntiáo hěn hǎo! Là bu là?", translation: "Noodles are great! Were they spicy?", hint: { text: "有一点辣。", pinyin: "Yǒu yìdiǎn là.", meaning: "A little spicy." }, scene_done: true },
+  { reply: "你好！我刚下班，饿死了。你今天吃了什么？", feeling: "happy", pinyin: "Nǐ hǎo! Wǒ gāng xiàbān, è sǐ le. Nǐ jīntiān chī le shénme?", translation: "Hi! I just got off work and I'm starving. What did you eat today?", hint: { text: "我吃了面条。", pinyin: "Wǒ chī le miàntiáo.", meaning: "I ate noodles." }, scene_done: false },
+  { reply: "面条很好！辣不辣？", feeling: "surprised", pinyin: "Miàntiáo hěn hǎo! Là bu là?", translation: "Noodles are great! Were they spicy?", hint: { text: "有一点辣。", pinyin: "Yǒu yìdiǎn là.", meaning: "A little spicy." }, scene_done: true },
 ];
 const CHECK = { better: "我昨天吃了面条。", pinyin: "Wǒ zuótiān chī le miàntiáo.", why: "Time words go before the verb." };
+const ENCOUNTERS = [
+  { title: "The Wrong Suitcase", situation: "You are at the baggage belt. Someone is walking away with your suitcase, and theirs is still going round.", role: "a hurried traveller who is sure of being right", goal: "Stop them, describe your suitcase, and swap the two." },
+  { title: "One <Umbrella>", situation: "It pours at the bus stop.", role: "a shy student", goal: "Offer to share, and ask where they are going." },
+];
 const RECAP = { summary: "You talked about food with Lin Yue.", went_well: "You answered in a full sentence.", mistakes: [{ pattern: "Time word after the verb", said: "我吃面条昨天", better: "我昨天吃了面条。" }], facts: ["Likes noodles."], next_focus: "Put time words before the verb.", cards: [{ front: "面条", pinyin: "miàntiáo", back: "noodles", example: "我昨天吃了面条。" }] };
 
 let installed = false;
 let failNext = false;
 let turn = 0;
+let invented = 0;
 let holdReply = Promise.resolve(); // keeps the first reply half written until released
 const requests = [];
 const ollama = createServer(async (request, response) => {
@@ -44,7 +49,7 @@ const ollama = createServer(async (request, response) => {
       say({ error: "out of memory" });
     } else if (q.format) {
       const fields = Object.keys(q.format.properties);
-      const answer = fields.includes("cards") ? RECAP : fields.includes("better") ? CHECK : TURNS[turn++];
+      const answer = fields.includes("cards") ? RECAP : fields.includes("better") ? CHECK : fields.includes("role") ? ENCOUNTERS[invented++ % 2] : TURNS[turn++];
       const parts = JSON.stringify(answer).match(/[\s\S]{1,9}/g);
       for (const [i, text] of parts.entries()) {
         if (answer.reply && i === 3) await holdReply;
@@ -121,6 +126,7 @@ let releaseReply;
 holdReply = new Promise((resolve) => (releaseReply = resolve));
 await page.click('[data-do="talk"][data-arg="free"]');
 await page.waitForSelector("text=out of memory");
+assert.ok(await page.locator("#stage.broken").count());
 await tap("retry");
 // The first sentence is spoken although the reply is only half written.
 await page.waitForSelector("#stage.talking");
@@ -128,6 +134,7 @@ assert.deepEqual(await page.evaluate(() => spoken), [["你好！我刚下班，�
 assert.equal(await page.locator(".tutor .links").count(), 0);
 releaseReply();
 await page.waitForSelector(".tutor .links");
+await page.waitForSelector("#stage.talking.happy");
 await page.evaluate(() => utterance.onend());
 await page.waitForFunction(() => spoken.length === 2);
 assert.equal(await page.evaluate(() => spoken[1][0]), "你今天吃了什么？");
@@ -149,6 +156,7 @@ await tap("tryFix");
 await page.waitForSelector("#stage.listening");
 await page.evaluate(() => { hear("我昨天吃面条"); recognition.stop(); });
 await page.waitForSelector(".unit.missed");
+await page.waitForSelector("#stage.wink");
 assert.equal(await page.textContent(".unit.missed"), "了");
 await tap("hint");
 await shot("6-correction");
@@ -191,6 +199,25 @@ assert.match(chats.at(-1).messages[0].content, /Likes noodles/);
 const at = chats.findIndex((r) => r.format.properties.better);
 assert.deepEqual(chats[at].messages.slice(0, -1), chats[at - 1].messages.slice(0, -1));
 assert.ok(requests.every((r) => r.origin === undefined));
+
+// A random encounter can be exchanged, is played as it was told, and reaches the recap.
+await tap("leave");
+turn = 0;
+await tap("surprise");
+await page.waitForSelector("text=The Wrong Suitcase");
+await shot("13-encounter");
+await tap("surprise");
+await page.waitForSelector("text=One <Umbrella>");
+await tap("meet");
+await page.waitForSelector(".tutor .links");
+assert.match(requests.at(-1).messages[0].content, /It pours at the bus stop[\s\S]*a shy student/);
+await page.fill("#typed", "我吃了面条");
+await page.press("#typed", "Enter");
+await page.waitForSelector("#stage.proud"); // the aim is reached
+await shot("14-aim-reached");
+await tap("leave");
+await page.waitForSelector("text=New cards");
+assert.match(requests.at(-1).messages[1].content, /Scene: One <Umbrella>/);
 
 // The tutors' own voices: offered when missing, then used instead of the browser's.
 let voices = "missing";

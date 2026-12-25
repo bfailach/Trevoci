@@ -1,9 +1,9 @@
 import { LANGUAGES, LEVELS, SCENES } from "./languages.js";
 import * as store from "./store.js";
-import { MODELS, OPENING, TutorError, check, downloadModel, downloadVoices, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
+import { MODELS, OPENING, TutorError, check, downloadModel, downloadVoices, inventEncounter, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
 import { compare } from "./compare.js";
 import * as voice from "./voice.js";
-import { mark, stage } from "./stage.js";
+import { mark, setStage, stage } from "./stage.js";
 
 const app = document.getElementById("app");
 const toastBox = document.getElementById("toast");
@@ -18,9 +18,10 @@ let ownVoices = "unavailable"; // the tutors' own: "ready", "missing" or "unavai
 let skipVoices = false;
 let pace = null; // how long the last reply took: { words, sound, speed }
 let engine = null; // where the model runs, as last reported
+let encounter = null; // the random encounter on offer: { busy, error, scene, abort }
 let talk = null; // the conversation in progress
 let recap = null; // { busy, error, result } for the conversation just finished
-let review = null; // { shown } while going through cards
+let review = null; // { shown, face } while going through cards
 
 let toastTimer;
 function toast(message) {
@@ -117,7 +118,7 @@ function home() {
         <button class="primary">Meet ${l.tutor}</button></form>`;
   return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}<div class="home">
     <div class="hello"><h1 lang="${l.speech}">${l.hello}</h1><p class="soft">${l.tutor}, ${l.place}${p.level ? `. Level ${p.level}` : ""}</p>
-      ${p.level ? `<button class="primary" data-do="talk" data-arg="free">${MIC}Just talk</button>` : ""}
+      ${p.level ? `<button class="primary" data-do="talk" data-arg="free">${MIC}Just talk</button><button class="quiet" data-do="surprise">Random encounter</button>` : ""}
       ${due ? `<button class="link" data-do="go" data-arg="review">${due} ${due === 1 ? "card" : "cards"} to review</button>` : ""}
       ${p.pending ? `<p>Your last conversation has no recap yet.</p><button class="quiet" data-do="finishRecap">Write the recap</button>` : ""}
       ${p.focus ? `<p><span class="tag">Next to practise</span>${esc(p.focus)}</p>` : ""}</div>
@@ -125,10 +126,21 @@ function home() {
     ${start}</div>${languageBar()}`;
 }
 
+function encounterScreen() {
+  const { busy, error, scene } = encounter;
+  const inside = busy
+    ? `<h1>Making up an encounter</h1><p class="soft">Somewhere in ${current().place}.</p>`
+    : error
+      ? `<h1>No encounter yet</h1><p class="problem">${esc(error)}</p><button class="primary" data-do="surprise">Try again</button>`
+      : `<p class="tag">Random encounter</p><h1>${esc(scene.title)}</h1><p>${esc(scene.situation)}</p><p><span class="tag">Your aim</span>${esc(scene.goal)}</p>
+        <div class="row"><button class="primary" data-do="meet">${MIC}Start</button><button class="quiet" data-do="surprise">Another one</button></div>`;
+  return `${header(`<button class="quiet" data-do="go" data-arg="home">Back</button>`)}<div class="page">${stage(busy ? "thinking" : "idle", error ? "broken" : "curious")}<div class="body">${inside}</div></div>`;
+}
+
 function talkScreen() {
   return `<div class="talk">
-    ${header(`<span class="soft">${talk.scene.title}</span><button data-do="translations">${store.state.translations ? "Hide" : "Show"} English</button><button class="quiet" data-do="leave">End</button>`)}
-    ${stage(talk.mood)}
+    ${header(`<span class="soft">${esc(talk.scene.title)}</span><button data-do="translations">${store.state.translations ? "Hide" : "Show"} English</button><button class="quiet" data-do="leave">End</button>`)}
+    ${stage(talk.mood, talk.face)}
     <div class="lines" id="lines">${talk.lines.map(line).join("")}</div>
     <div class="controls" id="controls">${controls()}</div></div>`;
 }
@@ -184,7 +196,7 @@ function recapScreen() {
         <div><h2>Next time</h2><p>${esc(r.next_focus)}</p></div>
         ${r.cards.length ? `<div><h2>New cards</h2><ul>${r.cards.map((c) => `<li><b lang="${current().speech}">${esc(c.front)}</b> ${c.pinyin ? `<span class="pinyin">${esc(c.pinyin)}</span>` : ""}<br>${esc(c.back)}</li>`).join("")}</ul></div>` : ""}
         <button class="primary" data-do="go" data-arg="home">Done</button>`;
-  return `${nav()}<div class="page">${stage(recap.busy ? "thinking" : "idle")}<div class="body">${inside}</div></div>`;
+  return `${nav()}<div class="page">${stage(recap.busy ? "thinking" : "idle", recap.error ? "broken" : "proud")}<div class="body">${inside}</div></div>`;
 }
 
 function reviewScreen() {
@@ -201,7 +213,7 @@ function reviewScreen() {
         ? `<div class="row"><button class="quiet grow" data-do="grade" data-arg="no">Again</button><button class="primary grow" data-do="grade" data-arg="yes">I knew it</button></div>`
         : `<button class="primary" data-do="show">Show meaning</button>`}`;
   }
-  return `${nav()}<div class="page">${stage()}<div class="body">${inside}</div></div>${languageBar()}`;
+  return `${nav()}<div class="page">${stage("idle", review?.face)}<div class="body">${inside}</div></div>${languageBar()}`;
 }
 
 function progressScreen() {
@@ -245,7 +257,7 @@ const voiceOptions = () => {
 
 let eraseArmed = false;
 
-const SCREENS = { setup: setupScreen, home, talk: talkScreen, recap: recapScreen, review: reviewScreen, progress: progressScreen, settings: settingsScreen };
+const SCREENS = { setup: setupScreen, home, encounter: encounterScreen, talk: talkScreen, recap: recapScreen, review: reviewScreen, progress: progressScreen, settings: settingsScreen };
 
 function render() {
   app.innerHTML = SCREENS[view]();
@@ -260,7 +272,7 @@ const scrollDown = () => {
 /** Redraws the conversation without restarting the drawing's animation. */
 function refreshTalk() {
   if (view !== "talk") return;
-  $("#stage").setAttribute("class", `stage ${talk.mood}`);
+  setStage($("#stage"), talk.mood, talk.face);
   const { scrollTop } = $("#lines");
   $("#lines").innerHTML = talk.lines.map(line).join("");
   const typed = $("#typed")?.value ?? "";
@@ -272,14 +284,29 @@ function refreshTalk() {
 
 // ---- Conversation ----------------------------------------------------------
 
-function startTalk(sceneId) {
-  const scene = SCENES.find((s) => s.id === sceneId);
+async function surprise() {
+  encounter?.abort.abort();
+  const mine = (encounter = { busy: true, abort: new AbortController() });
+  go("encounter");
+  try {
+    mine.scene = await inventEncounter({ ...request(mine.abort.signal), profile: store.lang() });
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    if (!(error instanceof TutorError)) console.error(error);
+    mine.error = error instanceof TutorError ? error.message : "Something went wrong.";
+  }
+  mine.busy = false;
+  if (view === "encounter" && encounter === mine) render();
+}
+
+function startTalk(scene) {
   talk = {
     scene,
     system: systemPrompt(store.state.current, store.lang(), scene),
     messages: [{ role: "user", content: OPENING }],
     lines: [],
     mood: "thinking",
+    face: "calm", // what the tutor feels, one of the faces in stage.js
     partial: "",
     problem: "",
     showHint: false,
@@ -339,6 +366,7 @@ async function tutorAnswers() {
   t.failed = false;
   t.showHint = false;
   t.follow = true;
+  t.face = "calm";
   setMood("thinking");
   const mine = t.lines.findLast((x) => x.who === "me");
   const item = { who: "tutor", text: "", ready: false };
@@ -362,6 +390,8 @@ async function tutorAnswers() {
       });
     }
     item.text = reply.value;
+    const feeling = reply.complete && partialField(raw, "feeling");
+    if (feeling?.complete) t.face = feeling.value;
     // The first sentence is spoken while the rest is still being written.
     speech.update(reply.value, reply.complete);
     refreshTalk();
@@ -377,6 +407,7 @@ async function tutorAnswers() {
     Object.assign(item, { text: value.reply, pinyin: value.pinyin, translation: value.translation, hint: value.hint, ready: true });
     if (!added) t.lines.push(item);
     if (mine) correct(t, mine, asked);
+    t.face = value.scene_done && !t.done ? "proud" : value.feeling;
     t.done ||= value.scene_done;
     if (t.mood === "thinking") t.mood = "idle";
     refreshTalk();
@@ -391,6 +422,7 @@ async function tutorAnswers() {
     if (!(error instanceof TutorError)) console.error(error);
     t.failed = true;
     t.problem = error instanceof TutorError ? error.message : "Something went wrong. Try again.";
+    t.face = "broken";
     setMood(voice.isListening() ? t.mood : "idle");
   }
 }
@@ -465,7 +497,7 @@ function closeTalk() {
   p.sessions.push(session);
   p.pending = {
     at: t.startedAt,
-    sceneId: t.scene.id,
+    title: t.scene.title,
     turns: t.lines.map((x) => ({ who: x.who === "me" ? "learner" : "tutor", text: x.text, fix: x.fix })),
   };
   store.save();
@@ -481,7 +513,7 @@ async function finishRecap() {
     const result = await writeRecap({
       ...request(),
       profile: p,
-      scene: SCENES.find((s) => s.id === pending.sceneId),
+      scene: { title: pending.title ?? SCENES.find((s) => s.id === pending.sceneId).title }, // before 0.8.0 only the id was kept
       turns: pending.turns,
     });
     p.mistakes = result.mistakes;
@@ -559,6 +591,7 @@ async function showDownload(state, download) {
 
 const actions = {
   go: (id) => {
+    encounter?.abort.abort();
     review = null;
     eraseArmed = false;
     go(id);
@@ -573,7 +606,9 @@ const actions = {
     eraseArmed = false;
     render();
   },
-  talk: startTalk,
+  talk: (id) => startTalk(SCENES.find((s) => s.id === id)),
+  surprise,
+  meet: () => startTalk(encounter.scene),
   leave: closeTalk,
   finishRecap,
   retry: () => (awaitingTutor() ? tutorAnswers() : undefined),
@@ -600,18 +635,19 @@ const actions = {
     talk.follow = false;
     record((heard) => {
       fix.result = compare(fix.better, heard, store.state.current);
+      talk.face = fix.result.every((u) => u.heard) ? "proud" : "wink";
       refreshTalk();
     });
   },
   show: () => {
-    review = { shown: true };
+    review = { shown: true, face: "curious" };
     render();
   },
   hearCard: () => hear(store.dueCards(store.lang())[0].front),
   grade: (value) => {
     store.gradeCard(store.dueCards(store.lang())[0], value === "yes");
     store.save();
-    review = null;
+    review = { face: value === "yes" ? "happy" : "wink" };
     render();
   },
   forget: (i) => {

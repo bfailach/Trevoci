@@ -23,6 +23,12 @@ prompts are original.
 Press the space bar or the microphone button to speak. Close the window to finish: the
 program ends half a minute later and frees the graphics card.
 
+Random encounter, on the first screen, makes up an everyday situation to act out: who you
+meet, what has happened and what to achieve. Another one makes up the next.
+
+The orb shows how the tutor takes what you say: happy, amused, surprised, curious, sad,
+worried, annoyed, confused, proud or touched.
+
 ## If something is wrong
 
 - **Answers are slow.** Settings, Performance says how many of the model's layers run on
@@ -63,7 +69,8 @@ in `node/`, which runs the readable code in `app/`:
 - `voices.mjs` and `unpack.mjs` download the tutors' voices and speak with them.
 - `placement.mjs` reads from Ollama's log how much of the model is on the graphics card.
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
-  `store.js` (learning data), `compare.js` (say it again), `stage.js` (the orb and its face).
+  `store.js` (learning data), `compare.js` (say it again), `stage.js` (the orb and its
+  faces), `encounters.js` (what random encounters are made of).
   `orb.webp` was rendered beforehand, so that the orb takes almost nothing from the
   graphics card, which the language model needs.
 

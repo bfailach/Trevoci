@@ -50,9 +50,21 @@ textarea{resize:vertical}
 .stage{position:relative;overflow:hidden;display:grid;place-items:center;container-type:size}
 .orb{position:relative;width:min(100cqw,100cqh,720px);aspect-ratio:1;transition:transform .5s ease-out}
 .orb>*{position:absolute;inset:0;width:100%;height:100%}
-.orb svg{fill:#f4f9ff;opacity:0}
-.idle .open,.idle .smile,.talking .open,.talking .full,.listening .wide,.listening .small,.thinking .up,.thinking .dot{opacity:1}
-.listening .orb{transform:rotate(-4deg) scale(1.03)}
+.orb svg{fill:#f4f9ff;opacity:0;transition:fill .4s}
+/* What the tutor feels tints the pixels and moves the orb a little. Listening looks the same in every feeling. */
+.proud .orb svg{fill:#ffdc8a}
+.touched .orb svg{fill:#ffb3d4}
+.sad .orb svg{fill:#a9ccff}
+.annoyed .orb svg{fill:#ffb199}
+.curious .orb{transform:rotate(5deg)}
+.confused .orb{transform:rotate(-6deg)}
+.surprised .orb{transform:scale(1.04)}
+.sad .orb,.worried .orb{transform:translateY(2%) scale(.97)}
+.amused .orb,.proud .orb{animation:hop .5s ease-out 2}
+@keyframes hop{40%{transform:translateY(-3%)}}
+.idle .open,.idle .rest,.talking .open,.talking .full,.listening .wide,.listening .small,.thinking .up,.thinking .dot{opacity:1}
+.listening .orb svg{fill:#f4f9ff}
+.listening .orb{animation:none;transform:rotate(-4deg) scale(1.03)}
 .idle .open,.talking .open{animation:look 5s steps(1) infinite}
 .idle .shut,.talking .shut{animation:blink 5s steps(1) infinite}
 .thinking .dot{animation:dot 1.2s steps(1) infinite}

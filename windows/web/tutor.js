@@ -5,6 +5,8 @@
 
 import { LANGUAGES, LEVELS } from "./languages.js";
 import { sameWords } from "./compare.js";
+import { ingredients } from "./encounters.js";
+import { FEELINGS } from "./stage.js";
 
 export const MODELS = {
   "gemma4:12b": { name: "Gemma 4 12B", note: "Better answers", size: "8 GB" },
@@ -20,10 +22,12 @@ const object = (properties) => ({
 });
 const list = (items, maxItems) => ({ type: "array", items, maxItems });
 
-// `reply` comes first so it can be spoken while the rest is still arriving.
+// `reply` comes first so it can be spoken while the rest is still arriving. `feeling`
+// follows at once, so that the face changes while the first sentence is being spoken.
 const turnSchema = (chinese) =>
   object({
     reply: text,
+    feeling: { type: "string", enum: FEELINGS },
     ...(chinese && { pinyin: text }),
     translation: text,
     hint: object({ text, ...(chinese && { pinyin: text }), meaning: text }),
@@ -31,6 +35,8 @@ const turnSchema = (chinese) =>
   });
 
 const checkSchema = (chinese) => object({ better: text, ...(chinese && { pinyin: text }), why: text });
+
+const encounterSchema = object({ title: text, situation: text, role: text, goal: text });
 
 const recapSchema = (chinese) =>
   object({
@@ -61,11 +67,12 @@ export function systemPrompt(id, profile, scene) {
     `Always reply in ${languageName(id)}. Their level is ${profile.level} (${LEVELS[profile.level]}). ${LEVEL_RULES[profile.level]}`,
     scene.id === "free" || scene.id === "story"
       ? `Talk as yourself. The aim: ${scene.goal} scene_done is always false.`
-      : `Play a scene set in ${l.place}. You play ${scene.role}. The learner's aim: ${scene.goal} scene_done is true only once they have achieved all of it.`,
+      : `Play a scene set in ${l.place}. ${scene.situation ? `The learner was told: "${scene.situation}" Open the scene as that person would at that moment. ` : ""}You play ${scene.role}. The learner's aim: ${scene.goal} scene_done is true only once they have achieved all of it.`,
     "The learner should do most of the talking. React to what they said, then ask one question. Never ask something they have already answered.",
     "The reply is read aloud. Write only spoken words: no emoji, markup, stage directions or lists.",
     "If the learner makes a mistake, do not mention it. Someone else corrects them.",
     "Their words come from speech recognition, so ignore punctuation and capitals. If a message makes no sense, ask them to say it again.",
+    "feeling: how you react to what the learner has just said, not to your own question. sad is sympathy with bad news, touched is for something kind or sweet, proud is for something they managed to do or say well, annoyed only suits a scene. Choose calm when nothing stands out.",
     "translation: the reply in natural English. hint: one short answer the learner could give to your question, as the learner would say it, with its English meaning.",
   ];
   if (chinese) lines.push("Write Chinese in simplified characters. pinyin is the tone-marked pinyin of the text beside it.");
@@ -177,6 +184,25 @@ export async function check({ id, system, messages, ...options }) {
   const asked = [...messages.slice(0, -1), { role: "user", content: checkPrompt(id, said) }];
   const value = await ask({ ...options, messages: withSystem(system, asked), schema: checkSchema(id === "zh"), temperature: 0 });
   return !value.better.trim() || sameWords(said, value.better, id) ? null : { said, ...value };
+}
+
+/** Makes up a chance encounter to play, in the shape of a scene of languages.js. */
+export async function inventEncounter({ id, profile, ...options }) {
+  const { where, what, manner } = ingredients();
+  const system = [
+    `You invent short role-plays for one adult, an English speaker who practises speaking ${languageName(id)} at level ${profile.level} (${LEVELS[profile.level]}).`,
+    `Make one believable chance encounter in ${LANGUAGES[id].place} out of the ingredients you receive: everyday, a little surprising, never violent, romantic or medical. The learner meets exactly one person. Change an ingredient if the scene makes no sense otherwise.`,
+    "Write in plain English, and keep what the learner must say within reach of their level.",
+    "title: two to four words. situation: one or two short sentences that tell the learner, as you, where they are and what has just happened. role: who the other person is and how they behave, in a few words that start with a or the, without a name.",
+    "goal: what the learner must achieve by talking, as one instruction with two or three parts, such as: Ask what happened, offer to help, and agree on where to meet.",
+  ].join("\n");
+  const value = await ask({
+    ...options,
+    schema: encounterSchema,
+    temperature: 0.9,
+    messages: [{ role: "system", content: system }, { role: "user", content: `Where: ${where}. What happens: ${what}. The other person is ${manner}.` }],
+  });
+  return { id: "random", ...value };
 }
 
 export function writeRecap({ id, profile, scene, turns, ...options }) {

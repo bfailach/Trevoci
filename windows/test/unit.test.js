@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import * as store from "../web/store.js";
 import { compare, sameWords } from "../web/compare.js";
 import { partialField, recent, systemPrompt } from "../web/tutor.js";
-import { mark } from "../web/stage.js";
+import { FEELINGS, mark, stage } from "../web/stage.js";
 import { SCENES } from "../web/languages.js";
+import { ingredients } from "../web/encounters.js";
 import { placement } from "../placement.mjs";
 
 // voice.js asks the browser for its voices as soon as it is loaded.
@@ -82,6 +83,20 @@ test("the prompt carries memory, and pinyin only for Chinese", () => {
   const p = { level: "A1", goal: "work", focus: "past tense", facts: ["Has a dog."], mistakes: [] };
   assert.match(systemPrompt("zh", p, SCENES[1]), /simplified characters[\s\S]*Has a dog/);
   assert.doesNotMatch(systemPrompt("fr", p, SCENES[0]), /pinyin/);
+});
+
+test("every feeling has its own face, and an unknown one is calm", () => {
+  const drawn = FEELINGS.map((face) => stage("idle", face).replace(face, ""));
+  assert.equal(new Set(drawn).size, FEELINGS.length);
+  assert.ok(drawn.every((html) => !html.includes("NaN")));
+  assert.equal(stage("idle", "constructor"), stage("idle", "calm"));
+});
+
+test("a random encounter is told to the tutor, and its ingredients do not repeat", () => {
+  const p = { level: "A1", goal: "", focus: "", facts: [], mistakes: [] };
+  const scene = { id: "random", title: "Wrong Bag", situation: "You have the wrong bag.", role: "a tired cyclist", goal: "Swap the bags." };
+  assert.match(systemPrompt("it", p, scene), /You have the wrong bag[\s\S]*a tired cyclist[\s\S]*Swap the bags/);
+  assert.equal(new Set(Array.from({ length: 30 }, () => ingredients().where)).size, 30);
 });
 
 test("a damaged backup changes nothing", () => {

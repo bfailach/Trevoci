@@ -4,11 +4,9 @@
 
 // Each part is drawn on a grid of 15 columns, from the row given first.
 const PARTS = {
-  "eyes open": [3, "..##.......##..", "..##.......##..", "..##.......##..", "..##.......##.."],
   "eyes shut": [5, "..##.......##.."],
   "eyes wide": [2, "..##.......##..", "..##.......##..", "..##.......##..", "..##.......##..", "..##.......##.."],
   "eyes up": [2, "...##.......##.", "...##.......##.", "...##.......##."],
-  "mouth smile": [10, "..#.........#..", "...##.....##...", ".....#####....."],
   "mouth small": [11, ".....#...#.....", "......###......"],
   "mouth half": [10, "...#########...", "....#.....#....", ".....#####....."],
   "mouth full": [9, "...#########...", "...#.......#...", "....#.....#....", ".....#####....."],
@@ -17,6 +15,30 @@ const PARTS = {
   "dot two": [11, "......##......."],
   "dot three": [11, ".........##...."],
 };
+
+const OPEN = [3, "..##.......##..", "..##.......##..", "..##.......##..", "..##.......##.."];
+const SMILE = [10, "..#.........#..", "...##.....##...", ".....#####....."];
+const WAVE = [10, "...#...#...#...", "....#.#.#.#....", ".....#...#....."];
+
+// The eyes and the resting mouth of every expression. The tutor's model chooses among
+// FEELINGS for each reply; the app itself uses the last two.
+const FACES = {
+  calm: [OPEN, SMILE],
+  happy: [[4, "..##.......##..", ".#..#.....#..#."], SMILE],
+  amused: [[3, ".#...........#.", "..#.........#..", "...#.......#...", "..#.........#..", ".#...........#."], [9, "..###########..", "..#.........#..", "...##.....##...", ".....#####....."]],
+  surprised: [[2, ".####.....####.", ".#..#.....#..#.", ".#..#.....#..#.", ".#..#.....#..#.", ".####.....####."], [10, "......###......", "......#.#......", "......###......"]],
+  curious: [[1, "..........####.", "...............", "...........##..", "..##.......##..", "..##.......##..", "..##.......##.."], [11, ".........##....", "......###......"]],
+  sad: [[1, "...##.....##...", ".##.........##.", "...............", "..##.......##..", "..##.......##..", "..##.......##.."], [10, ".....#####.....", "...##.....##..."]],
+  worried: [[2, "...##.....##...", "...............", "..##.......##..", "..##.......##..", "..##.......##.."], WAVE],
+  annoyed: [[2, ".##.........##.", "...##.....##...", "...............", "..##.......##..", "..##.......##.."], [11, "....#######...."]],
+  confused: [[3, "..##...........", "..##...........", "..##.......##..", "..##.......##.."], [10, ".........##....", "......###......", "....##........."]],
+  proud: [[2, "...#.......#...", ".#####...#####.", "..###.....###..", "..#.#.....#.#.."], SMILE],
+  touched: [[3, "..#.#.....#.#..", ".#####...#####.", "..###.....###..", "...#.......#..."], SMILE],
+  wink: [[3, "..##...........", "..##...........", "..##......####.", "..##..........."], SMILE],
+  broken: [[3, ".#..#.....#..#.", "..##.......##..", "..##.......##..", ".#..#.....#..#."], WAVE],
+};
+
+export const FEELINGS = Object.keys(FACES).filter((name) => name !== "wink" && name !== "broken");
 
 // The camera and the orb of the rendered picture, which shows the middle 84% of the frame.
 const RADIUS = 1.6;
@@ -44,11 +66,28 @@ function outline([top, ...rows]) {
   })).join("");
 }
 
-const FACE = Object.entries(PARTS).map(([name, part]) => `<svg class="${name}" viewBox="0 0 1000 1000"><path d="${outline(part)}"/></svg>`).join("");
+const drawing = (name, path) => `<svg class="${name}" viewBox="0 0 1000 1000"><path d="${path}"/></svg>`;
+const MOVING = Object.entries(PARTS).map(([name, part]) => drawing(name, outline(part))).join("");
+const OUTLINES = Object.fromEntries(Object.entries(FACES).map(([name, parts]) => [name, parts.map(outline)]));
 
-/** `mood` is idle, thinking, listening or talking. styles.css shows the parts that belong to it. */
-export const stage = (mood = "idle") =>
-  `<div class="stage ${mood}" id="stage" aria-hidden="true"><div class="orb"><img src="orb.webp" alt="" decoding="sync">${FACE}</div></div>`;
+const known = (face) => (Object.hasOwn(FACES, face) ? face : "calm");
+
+/**
+ * `mood` is what the tutor does: idle, thinking, listening or talking. `face` is one
+ * of FACES. styles.css shows the parts that belong to the mood.
+ */
+export function stage(mood = "idle", face = "calm") {
+  const [eyes, mouth] = OUTLINES[known(face)];
+  return `<div class="stage ${mood} ${known(face)}" id="stage" aria-hidden="true"><div class="orb"><img src="orb.webp" alt="" decoding="sync">${drawing("eyes open", eyes)}${drawing("mouth rest", mouth)}${MOVING}</div></div>`;
+}
+
+/** Changes a stage that is on screen, without restarting its animations. */
+export function setStage(box, mood, face) {
+  box.setAttribute("class", `stage ${mood} ${known(face)}`);
+  const [eyes, mouth] = OUTLINES[known(face)];
+  box.querySelector(".open path").setAttribute("d", eyes);
+  box.querySelector(".rest path").setAttribute("d", mouth);
+}
 
 /**
  * Cuts a sentence into pieces, `off` where its units are not heard. The units
