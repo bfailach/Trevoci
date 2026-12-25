@@ -3,6 +3,8 @@ import * as store from "./store.js";
 import { MODELS, OPENING, TutorError, check, downloadHearing, downloadModel, downloadVoices, inventEncounter, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
 import { compare } from "./compare.js";
 import * as voice from "./voice.js";
+import { enliven, nudge } from "./glass.js";
+import * as sounds from "./sounds.js";
 import { mark, setStage, stage } from "./stage.js";
 
 const app = document.getElementById("app");
@@ -36,6 +38,12 @@ function toast(message) {
 const current = () => LANGUAGES[store.state.current];
 
 const request = (signal) => ({ id: store.state.current, model: store.state.model, signal });
+
+/** Says without words that something went right, wrong, or that an aim is reached. */
+function signal(kind) {
+  nudge(kind);
+  return store.state.sounds ? sounds.play(kind).catch((error) => console.warn("No sound:", error)) : undefined;
+}
 
 function go(next) {
   view = next;
@@ -241,6 +249,8 @@ function settingsScreen() {
     <label>Speaking speed<select id="rate" data-change="rate">${[[0.7, "Slow"], [0.9, "Unhurried"], [1, "Normal"], [1.15, "Fast"]].map(([v, n]) => `<option value="${v}" ${v === s.rate ? "selected" : ""}>${n}</option>`).join("")}</select></label>
     <label>Your answer ends after a silence of<select id="pause" data-change="pause">${[[1000, "1 second"], [1500, "1.5 seconds"], [2200, "2.2 seconds"], [3500, "3.5 seconds"]].map(([v, n]) => `<option value="${v}" ${v === s.pause ? "selected" : ""}>${n}</option>`).join("")}</select></label>
     <label class="check"><input id="handsFree" type="checkbox" data-change="handsFree" ${s.handsFree ? "checked" : ""}>Hands-free: listen as soon as the tutor stops</label>
+    <label class="check"><input id="sounds" type="checkbox" data-change="sounds" ${s.sounds ? "checked" : ""}>Sounds for right and wrong answers</label>
+    <label class="check"><input id="motion" type="checkbox" data-change="motion" ${s.motion ? "checked" : ""}>Moving orb: its light and outline change</label>
     <label>${current().name} voice<select id="voice" data-change="voice">${voiceOptions()}</select></label>
     <button class="quiet" data-do="tryVoice">Hear this voice</button>
     ${ownVoices === "missing" ? `<button class="quiet" data-do="downloadVoices">Download the tutors' own voices, ${VOICES_SIZE}</button>` : ""}
@@ -269,6 +279,7 @@ const SCREENS = { setup: setupScreen, home, encounter: encounterScreen, talk: ta
 
 function render() {
   app.innerHTML = SCREENS[view]();
+  enliven($("#stage"), store.state.motion);
   if (view === "talk") scrollDown();
 }
 
@@ -332,6 +343,21 @@ function setMood(mood) {
   refreshTalk();
 }
 
+/** Keeps a signal until the tutor has finished speaking. */
+function signalLater(t, kind) {
+  if (t.mood === "listening") return;
+  if (t.signal !== "done") t.signal = kind;
+  return settle(t);
+}
+
+/** Gives the signal that is waiting, unless somebody is speaking. Resolves when it has sounded. */
+function settle(t) {
+  if (!live(t) || !t.signal || t.busy || t.mood !== "idle") return;
+  const kind = t.signal;
+  t.signal = null;
+  return signal(kind);
+}
+
 /** True while `t` is still the conversation on screen. */
 const live = (t) => talk === t;
 
@@ -353,6 +379,7 @@ function startSaying(rate = store.state.rate, onStart = () => {}) {
   const result = speech.result.then((how) => {
     if (live(t)) {
       if (t.mood === "talking") setMood("idle");
+      settle(t);
       if (how === "missing") noVoice();
     }
     return how;
@@ -372,6 +399,8 @@ async function tutorAnswers() {
   const t = talk;
   t.problem = "";
   t.failed = false;
+  t.busy = true; // until the reply has been spoken
+  t.signal = null;
   t.showHint = false;
   t.follow = true;
   t.face = "calm";
@@ -416,12 +445,15 @@ async function tutorAnswers() {
     if (!added) t.lines.push(item);
     if (mine) correct(t, mine, asked);
     t.face = value.scene_done && !t.done ? "proud" : value.feeling;
+    if (value.scene_done && !t.done) signalLater(t, "done");
     t.done ||= value.scene_done;
     if (t.mood === "thinking") t.mood = "idle";
     refreshTalk();
     speech ??= startSaying();
     speech.update(value.reply, true);
     const result = await speech.result;
+    t.busy = false;
+    await settle(t);
     if (live(t) && result === "done" && store.state.handsFree && voice.canListen && t.mood === "idle" && !$("#typed").value) listenForAnswer();
   } catch (error) {
     if (!live(t) || error.name === "AbortError") return;
@@ -429,6 +461,8 @@ async function tutorAnswers() {
     if (added) t.lines.splice(t.lines.indexOf(item), 1);
     if (!(error instanceof TutorError)) console.error(error);
     t.failed = true;
+    t.busy = false;
+    t.signal = null;
     t.problem = error instanceof TutorError ? error.message : "Something went wrong. Try again.";
     t.face = "broken";
     setMood(voice.isListening() ? t.mood : "idle");
@@ -439,7 +473,10 @@ async function tutorAnswers() {
 async function correct(t, mine, messages) {
   try {
     mine.fix = await check({ ...request(t.abort.signal), system: t.system, messages });
-    if (live(t) && mine.fix) refreshTalk();
+    if (!live(t)) return;
+    if (mine.fix) refreshTalk();
+    // By now the learner may have moved on to the next answer.
+    if (t.lines.findLast((x) => x.who === "me") === mine) signalLater(t, mine.fix ? "wrong" : "right");
   } catch (error) {
     // The conversation is still good without this correction.
     if (error.name !== "AbortError") console.warn("No correction:", error);
@@ -460,6 +497,8 @@ async function answer(text) {
 /** Records one utterance and passes it to `use`. */
 function record(use) {
   const t = talk;
+  sounds.hush();
+  t.signal = null;
   t.partial = "";
   t.problem = "";
   voice.listen(store.state.current, store.state.pause, {
@@ -496,6 +535,7 @@ function closeTalk() {
   t.abort.abort();
   voice.cancelListening();
   voice.stopSpeaking();
+  sounds.hush();
   talk = null;
   const spokenTurns = t.lines.filter((x) => x.who === "me");
   if (!spokenTurns.length) return go("home");
@@ -651,6 +691,7 @@ const actions = {
       fix.result = compare(fix.better, heard, store.state.current);
       talk.face = fix.result.every((u) => u.heard) ? "proud" : "wink";
       refreshTalk();
+      signal(fix.result.every((u) => u.heard) ? "right" : "wrong");
     });
   },
   show: () => {
@@ -659,6 +700,8 @@ const actions = {
   },
   hearCard: () => hear(store.dueCards(store.lang())[0].front),
   grade: (value) => {
+    voice.stopSpeaking();
+    signal(value === "yes" ? "right" : "wrong");
     store.gradeCard(store.dueCards(store.lang())[0], value === "yes");
     store.save();
     review = { face: value === "yes" ? "happy" : "wink" };
@@ -755,6 +798,11 @@ const changes = {
   },
   rate: (v) => (store.state.rate = Number(v)),
   handsFree: (_, box) => (store.state.handsFree = box.checked),
+  sounds: (_, box) => {
+    store.state.sounds = box.checked;
+    if (box.checked) signal("right");
+  },
+  motion: (_, box) => (store.state.motion = box.checked),
   level: (v) => (store.lang().level = v),
   goal: (v) => (store.lang().goal = v.trim()),
 };

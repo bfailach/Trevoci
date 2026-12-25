@@ -48,8 +48,10 @@ textarea{resize:vertical}
 
 /* The orb. Only opacity and position change, which the graphics card does almost for free. */
 .stage{position:relative;overflow:hidden;display:grid;place-items:center;container-type:size}
-.orb{position:relative;width:min(100cqw,100cqh,720px);aspect-ratio:1;transition:transform .5s ease-out}
-.orb>*{position:absolute;inset:0;width:100%;height:100%}
+.orb{position:relative;width:min(96cqw,94cqh,720px);aspect-ratio:1;transition:transform .5s ease-out}
+.orb>*,.orb svg{position:absolute;inset:0;width:100%;height:100%}
+.orb canvas{inset:-8%;width:116%;height:116%}
+.orb.live img{visibility:hidden}
 .orb svg{fill:#f4f9ff;opacity:0;transition:fill .4s}
 /* What the tutor feels tints the pixels and moves the orb a little. Listening looks the same in every feeling. */
 .proud .orb svg{fill:#ffdc8a}

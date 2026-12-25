@@ -78,12 +78,21 @@ assert.equal((await fetch(`${PAGE}/api/chat`, { method: "POST", body: "{}" })).s
 assert.equal((await fetch(`${PAGE}/data`, { method: "PUT", body: "{half", headers: { "x-trevoci": "1" } })).status, 400);
 assert.equal((await fetch(`${PAGE}/api/delete`, { method: "POST", body: "{}", headers: { "x-trevoci": "1" } })).status, 405);
 
-const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--enable-unsafe-swiftshader"] });
 const problems = [];
 const context = await browser.newContext({ viewport: { width: 1120, height: 740 } });
 await context.addInitScript(() => {
   const list = [["zh-CN", "Google 普通话"], ["zh-TW", "Google 國語"], ["it-IT", "Google italiano"], ["it-IT", "Elsa Online (Natural)"], ["fr-FR", "Google français"]].map(([lang, name]) => ({ lang, name }));
   window.spoken = [];
+  // Every sound effect, with what the tutor was doing when it began.
+  window.sounded = [];
+  const createGain = AudioContext.prototype.createGain;
+  AudioContext.prototype.createGain = function () {
+    const mood = document.querySelector("#stage")?.className.split(" ")[1];
+    if (performance.now() - (window.soundedAt ?? -100) > 50) sounded.push(mood);
+    window.soundedAt = performance.now();
+    return createGain.call(this);
+  };
   Object.defineProperty(window, "speechSynthesis", { value: Object.assign(new EventTarget(), {
     getVoices: () => list,
     cancel() {},
@@ -113,6 +122,10 @@ await page.waitForSelector("text=3.0 of 8.0 GB");
 await shot("2-downloading");
 await tap("skipVoices");
 await page.waitForSelector("text=Ciao!");
+// The light in the orb moves.
+await page.waitForFunction(() => document.querySelector(".orb.live canvas").width > 100);
+await page.waitForTimeout(300);
+assert.notEqual(await page.locator(".face").getAttribute("style"), await page.waitForTimeout(200).then(() => page.locator(".face").getAttribute("style")));
 for (const id of ["it", "fr", "zh"]) {
   await page.click(`.languages [data-arg="${id}"]`);
   await page.click("text=/^Meet /");
@@ -152,6 +165,10 @@ while (await page.evaluate(() => document.querySelector("#stage").classList.cont
   await page.waitForTimeout(40);
 }
 
+// The mistake is signalled only now that the tutor is silent.
+await page.waitForFunction(() => sounded.length === 1);
+assert.equal(await page.evaluate(() => sounded[0]), "idle");
+
 await tap("tryFix");
 await page.waitForSelector("#stage.listening");
 await page.evaluate(() => { hear("我昨天吃面条"); recognition.stop(); });
@@ -174,6 +191,12 @@ await shot("9-progress");
 await page.click('.tabs [data-arg="settings"]');
 await page.click('.languages [data-arg="it"]');
 assert.equal(await page.inputValue("#voice"), "Elsa Online (Natural)");
+await page.uncheck("#motion");
+assert.equal(await page.evaluate(() => sounded.some((mood) => mood === "talking" || mood === "listening")), false);
+await page.click('.tabs [data-arg="home"]');
+assert.equal(await page.locator(".orb canvas").count(), 0);
+await page.click('.tabs [data-arg="settings"]');
+await page.check("#motion");
 await page.waitForSelector("text=Only 20 of the language model's 49 layers");
 await page.waitForSelector("text=40 tokens a second");
 await context.grantPermissions(["clipboard-read", "clipboard-write"]);

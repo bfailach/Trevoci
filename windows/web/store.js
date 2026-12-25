@@ -23,6 +23,8 @@ const empty = () => ({
   model: "gemma4:12b",
   rate: 0.9,
   handsFree: false,
+  sounds: true, // for right and wrong answers
+  motion: true, // the light and outline of the orb
   pause: 1500, // milliseconds of silence that end an answer
   browser: "edge", // where the program opens its window
   translations: true,

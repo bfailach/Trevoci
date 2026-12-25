@@ -29,7 +29,10 @@ Random encounter, on the first screen, makes up an everyday situation to act out
 meet, what has happened and what to achieve. Another one makes up the next.
 
 The orb shows how the tutor takes what you say: happy, amused, surprised, curious, sad,
-worried, annoyed, confused, proud or touched.
+worried, annoyed, confused, proud or touched. Its light and outline move with the mood.
+
+A short sound tells whether your sentence was right, once the tutor has finished speaking.
+Settings switches the sounds and the movement off.
 
 ## If something is wrong
 
@@ -83,6 +86,8 @@ in `node/`, which runs the readable code in `app/`:
   faces), `encounters.js` (what random encounters are made of).
   `orb-dawn.webp` was rendered beforehand, so that the orb takes almost nothing from the
   graphics card, which the language model needs.
+  `glass.js` moves its light and outline with a small shader, and `sounds.js` makes the
+  sounds.
 
 To work on it, with Node.js 22 or later:
 

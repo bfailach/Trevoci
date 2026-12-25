@@ -78,7 +78,7 @@ const known = (face) => (Object.hasOwn(FACES, face) ? face : "calm");
  */
 export function stage(mood = "idle", face = "calm") {
   const [eyes, mouth] = OUTLINES[known(face)];
-  return `<div class="stage ${mood} ${known(face)}" id="stage" aria-hidden="true"><div class="orb"><img src="orb-dawn.webp" alt="" decoding="sync">${drawing("eyes open", eyes)}${drawing("mouth rest", mouth)}${MOVING}</div></div>`;
+  return `<div class="stage ${mood} ${known(face)}" id="stage" aria-hidden="true"><div class="orb"><img src="orb-dawn.webp" alt="" decoding="sync"><div class="face">${drawing("eyes open", eyes)}${drawing("mouth rest", mouth)}${MOVING}</div></div></div>`;
 }
 
 /** Changes a stage that is on screen, without restarting its animations. */
