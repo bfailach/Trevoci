@@ -14,7 +14,7 @@ import * as hearing from "./hearing.mjs";
 import { placement } from "./placement.mjs";
 import * as voices from "./voices.mjs";
 
-const VERSION = "0.8.1";
+const VERSION = "0.9.0";
 const PORT = 47813;
 const PAGE = `http://localhost:${PORT}`;
 const OLLAMA = "http://127.0.0.1:11434";

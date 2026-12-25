@@ -81,7 +81,7 @@ in `node/`, which runs the readable code in `app/`:
   `microphone.js` and `recorder.js` (recording for the recognition on this PC),
   `store.js` (learning data), `compare.js` (say it again), `stage.js` (the orb and its
   faces), `encounters.js` (what random encounters are made of).
-  `orb.webp` was rendered beforehand, so that the orb takes almost nothing from the
+  `orb-dawn.webp` was rendered beforehand, so that the orb takes almost nothing from the
   graphics card, which the language model needs.
 
 To work on it, with Node.js 22 or later:
