@@ -125,6 +125,17 @@ textarea{resize:vertical}
 .fix .better{font-weight:500}
 /* A mistake is out of focus: its colors come apart, as at the edge of a lens. */
 .off{color:#fff;text-shadow:-.13em 0 #ff3c28d9,.13em 0 #326effe6;margin-inline:.1em}
+.tones{display:grid;gap:8px;margin-top:10px}
+.tones ol{display:flex;flex-wrap:wrap;gap:12px 6px;margin:0;padding:0;list-style:none}
+.tones li{display:grid;justify-items:center;align-content:start;padding:0;border:0;width:76px;text-align:center;line-height:1.35}
+.tones svg{width:72px;height:56px;background:var(--field);fill:none;stroke-linecap:round;stroke-linejoin:round}
+.tones .model{stroke:var(--soft);stroke-width:1.5;stroke-dasharray:3 4}
+.tones .own{stroke:#fff;stroke-width:2.5}
+.tones li b{font-size:22px;font-weight:400}
+.tones .wrong .own{stroke:var(--bad)}
+.tones .wrong .small{color:var(--bad)}
+.tones .wrong svg{box-shadow:inset 0 -2px var(--bad)}
+.tones .unsure .small,.tones .missed .small{color:var(--soft)}
 .links{display:flex;gap:10px;flex-wrap:wrap}
 .links button{padding:0;margin-right:12px;font-size:15px;color:var(--soft);text-decoration:underline;text-underline-offset:5px;text-decoration-color:var(--edge)}
 .links button:hover{color:#fff}

@@ -5,6 +5,7 @@ import { compare } from "./compare.js";
 import * as voice from "./voice.js";
 import { enliven, nudge } from "./glass.js";
 import * as sounds from "./sounds.js";
+import { checkTones, tonesView } from "./tones.js";
 import { mark, setStage, stage } from "./stage.js";
 
 const app = document.getElementById("app");
@@ -164,7 +165,7 @@ function talkScreen() {
 function line(item, index) {
   const speech = current().speech;
   if (item.who === "me") {
-    return `<p class="mine" lang="${speech}">${esc(item.text)}</p>${item.fix ? correction(item.fix, index) : ""}`;
+    return `<p class="mine" lang="${speech}">${esc(item.text)}</p>${item.fix ? correction(item.fix, index) : ownTones(item, index)}`;
   }
   return `<div class="tutor"><p class="say" lang="${speech}">${esc(item.text)}</p>
     ${item.pinyin ? `<p class="pinyin">${esc(item.pinyin)}</p>` : ""}
@@ -172,13 +173,17 @@ function line(item, index) {
     ${item.ready ? `<div class="links"><button data-do="replay" data-arg="${index}">Play again</button><button data-do="slow" data-arg="${index}">Slower</button></div>` : ""}</div>`;
 }
 
+/** Offers to check the tones of a sentence that needed no correction, or shows them. */
+const ownTones = ({ recording, tones }, index) =>
+  tones ? tonesView(tones, current().tutor) : recording && store.state.current === "zh" ? `<div class="links"><button data-do="tones" data-arg="${index}">Check my tones</button></div>` : "";
+
 /** What was said, with the words that the correction does not keep out of focus. */
 const blur = (said, better) => mark(said, compare(said, better, store.state.current)).map(({ text, off }) => (off ? `<span class="off">${esc(text)}</span>` : esc(text))).join("");
 
 function correction(fix, index) {
   const tries = fix.result
     ? `<p lang="${current().speech}">${fix.result.map((u) => `<span class="unit ${u.heard ? "" : "missed"}">${esc(u.text)}</span>`).join(store.state.current === "zh" ? "" : " ")}</p>
-       <p class="small soft">${fix.result.every((u) => u.heard) ? "Every word was understood." : "Underlined parts were not recognized."}</p>`
+       <p class="small soft">${fix.result.every((u) => u.heard) ? "Every word was understood." : "Underlined parts were not recognized."}</p>${fix.tones ? tonesView(fix.tones, current().tutor) : ""}`
     : "";
   const { said, better } = fix;
   return `<div class="fix"><p class="tag">Out of focus</p><p class="said" lang="${current().speech}">${blur(said, better)}</p>
@@ -484,9 +489,9 @@ async function correct(t, mine, messages) {
   }
 }
 
-async function answer(text) {
+async function answer(text, recording) {
   const t = talk;
-  t.lines.push({ who: "me", text });
+  t.lines.push({ who: "me", text, recording });
   setMood("thinking");
   // The learner may answer the first sentence before the reply is all written.
   await t.reply?.catch(() => {}); // tutorAnswers reports its failure
@@ -495,7 +500,7 @@ async function answer(text) {
   tutorAnswers();
 }
 
-/** Records one utterance and passes it to `use`. */
+/** Records one utterance and passes it to `use`, with its recording if there is one. */
 function record(use) {
   const t = talk;
   sounds.hush();
@@ -510,10 +515,10 @@ function record(use) {
       const box = $("#live");
       if (box && text) box.textContent = text;
     },
-    onHeard: (text) => {
+    onHeard: (text, recording) => {
       if (!live(t)) return;
       t.mood = "idle";
-      use(text);
+      use(text, recording);
     },
     onError: (message) => {
       if (!live(t)) return;
@@ -529,6 +534,19 @@ const awaitingTutor = () => talk.failed;
 function listenForAnswer() {
   if (awaitingTutor()) return toast("Press Try again first.");
   record(answer);
+}
+
+/** Checks the tones of a recording, and keeps the result in `place.tones`. */
+async function findTones(place, recording, sentence) {
+  const t = talk;
+  try {
+    place.tones = await checkTones(recording, sentence, t.abort.signal);
+    if (live(t)) refreshTalk();
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    console.warn(error);
+    toast("The tones could not be checked.");
+  }
 }
 
 function closeTalk() {
@@ -688,12 +706,19 @@ const actions = {
     if (voice.isListening()) return;
     const { fix } = talk.lines[i];
     talk.follow = false;
-    record((heard) => {
+    record((heard, recording) => {
+      fix.tones = null;
+      if (recording && store.state.current === "zh") findTones(fix, recording, fix.better);
       fix.result = compare(fix.better, heard, store.state.current);
       talk.face = fix.result.every((u) => u.heard) ? "proud" : "wink";
       refreshTalk();
       signal(fix.result.every((u) => u.heard) ? "right" : "wrong");
     });
+  },
+  tones: (i) => {
+    const mine = talk.lines[i];
+    talk.follow = false;
+    findTones(mine, mine.recording, mine.text);
   },
   show: () => {
     review = { shown: true, face: "curious" };

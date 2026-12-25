@@ -35,7 +35,8 @@ export function prepareListening(id) {
 
 /**
  * Records one utterance, which ends `pause` milliseconds after the last word.
- * handlers: onListening, onPartial(text), onHeard(text), onError(message)
+ * handlers: onListening, onPartial(text), onHeard(text, recording), onError(message).
+ * Only a recognizer on this PC gives the recording.
  */
 export function listen(id, pause, handlers) {
   stopSpeaking();
@@ -47,11 +48,11 @@ export function listen(id, pause, handlers) {
   start(id, pause, mine, {
     onListening: ifMine(handlers.onListening),
     onPartial: ifMine(handlers.onPartial),
-    onEnd: (heard, problem) => {
+    onEnd: (heard, problem, recording) => {
       if (session !== mine) return;
       session = null;
       lastListening = `${id}, ${name}: ${heard ? "understood" : problem}`;
-      if (heard) handlers.onHeard(heard);
+      if (heard) handlers.onHeard(heard, recording);
       else handlers.onError(ERRORS[problem] ?? `Speech recognition stopped (${problem}). Try again.`);
     },
   });
@@ -91,7 +92,7 @@ function listenHere(id, pause, mine, { onListening, onPartial, onEnd }) {
   mine.stop = () => finish.abort();
   mine.abort = () => cancel.abort();
   takeDown(id, pause, { cancel: cancel.signal, finish: finish.signal, onListening, onPartial }).then(
-    (heard) => onEnd(heard, "no-speech"),
+    ({ text, recording }) => onEnd(text, "no-speech", recording),
     (error) => {
       if (!cancel.signal.aborted) console.warn(error);
       onEnd("", MICROPHONE[error.name] ?? "failed-here");

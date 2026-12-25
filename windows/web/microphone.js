@@ -14,7 +14,8 @@ export async function writeDown(language, recording, signal) {
 }
 
 /**
- * Starts at once, and resolves with what was said, or "" if nothing was. It
+ * Starts at once, and resolves with what was said, or "" if nothing was, as
+ * `text`, and the `recording` it was in. It
  * ends `pause` milliseconds after the last word, or when `finish` is aborted.
  * `cancel` stops it without a result. Rejects if the microphone cannot be used.
  */
@@ -41,9 +42,10 @@ export async function takeDown(language, pause, { cancel, finish, onListening, o
       await wait(BETWEEN, cancel, finish);
       const ending = finish.aborted;
       const lasted = (length / RATE) * 1000;
-      const { text, silence } = await writeDown(language, new Blob(parts), cancel);
+      const recording = new Blob(parts);
+      const { text, silence } = await writeDown(language, recording, cancel);
       if (text) onPartial(text);
-      if (ending || lasted > LONGEST || (text ? silence >= pause : lasted > NOTHING)) return text;
+      if (ending || lasted > LONGEST || (text ? silence >= pause : lasted > NOTHING)) return { text, recording };
     }
   } finally {
     microphone.getTracks().forEach((track) => track.stop());

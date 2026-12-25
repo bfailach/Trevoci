@@ -95,20 +95,38 @@ function findSpeech(samples) {
   return first < 0 ? null : [first, last];
 }
 
+const samplesOf = (recording) => Float32Array.from({ length: recording.length >> 1 }, (_, i) => recording.readInt16LE(i * 2) / 32768);
+
+/** What the recognizer makes of the speech in some sound, and where it lies: `from` and `to`, in samples. Null without speech. */
+async function recognize(samples, language) {
+  const recognizer = await recognizerFor(language);
+  const speech = findSpeech(samples);
+  if (!speech) return null;
+  const from = Math.max(speech[0] - BEFORE, 0);
+  const stream = recognizer.createStream();
+  stream.acceptWaveform({ samples: samples.slice(from, speech[1] + AFTER), sampleRate: RATE });
+  return { ...(await recognizer.decodeAsync(stream)), from, to: speech[1] };
+}
+
 /**
  * Writes down a recording: 16-bit samples, 16000 a second. `silence` is how many
  * milliseconds have passed since the last speech. An empty recording only loads
  * the model.
  */
 export async function hear(recording, language) {
-  const recognizer = await recognizerFor(language);
-  const samples = Float32Array.from({ length: recording.length >> 1 }, (_, i) => recording.readInt16LE(i * 2) / 32768);
-  const speech = findSpeech(samples);
-  if (!speech) return { text: "", silence: 0 };
-  const stream = recognizer.createStream();
-  stream.acceptWaveform({ samples: samples.slice(Math.max(speech[0] - BEFORE, 0), speech[1] + AFTER), sampleRate: RATE });
-  const { text } = await recognizer.decodeAsync(stream);
-  return { text: isForeign(text, language) ? "" : text.trim(), silence: Math.round(((samples.length - speech[1]) / RATE) * 1000) };
+  const samples = samplesOf(recording);
+  const heard = await recognize(samples, language);
+  if (!heard) return { text: "", silence: 0 };
+  return { text: isForeign(heard.text, language) ? "" : heard.text.trim(), silence: Math.round(((samples.length - heard.to) / RATE) * 1000) };
+}
+
+/** The Chinese characters in a recording, as [character, second], beside its sound from just before the first to just after the last. */
+export async function hearCharacters(recording) {
+  const samples = samplesOf(recording);
+  const heard = await recognize(samples, "zh");
+  if (!heard) return { samples: new Float32Array(0), characters: [] };
+  const characters = heard.tokens.flatMap((token, i) => (token.match(/\p{Script=Han}/gu) ?? []).map((character) => [character, heard.timestamps[i]]));
+  return { samples: samples.slice(heard.from, heard.to + AFTER), characters };
 }
 
 // A short, unclear word can come out in another alphabet. With more to go on, the same speech usually does not.
