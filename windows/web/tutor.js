@@ -224,7 +224,8 @@ export async function inventEncounter({ id, profile, person, practise, ...option
     temperature: 0.9,
     messages: [{ role: "system", content: system }, { role: "user", content: `Where: ${where}. What happens: ${what}. ${who} What goes wrong halfway: ${complication}.${practise ? ` To practise: ${practise}` : ""}` }],
   });
-  if (person) value.role = person.role;
+  // The role continues a sentence wherever it is used.
+  value.role = person?.role ?? value.role.trim().replace(/\.$/, "").replace(/^(An?|The) /, (article) => article.toLowerCase());
   return { id: "random", ...value, newGoal, after: complicationAfter(), practise, person: person ?? { name, role: value.role, met: [] } };
 }
 
