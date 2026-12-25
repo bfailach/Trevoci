@@ -18,8 +18,9 @@ prompts are original.
 5. Press Download when Trevoci offers the language model (about 8 GB, once).
    The tutors also have voices that run on this PC (about 0.5 GB, once). They sound less
    natural and are only needed in Chrome or without the internet. Settings downloads them.
-6. Choose Chinese and press Download listening for this PC (about 160 MB, once). Spoken
-   Mandarin is then recognized without the browser's online service.
+6. Press Download listening for this PC, once for Chinese (about 160 MB) and once for Italian
+   and French together (about 490 MB). Speech is then recognized without the browser's online
+   service.
 7. Allow the microphone when the browser asks.
 
 Press the space bar or the microphone button to speak. Close the window to finish: the
@@ -55,10 +56,8 @@ Settings switches the sounds and the movement off.
   has a helper model, it can say 100% GPU when that is not so.
 - **A voice sounds artificial.** In Settings, choose one whose name contains Natural. Only
   Edge offers them, and they need the internet.
-- **Trevoci does not understand your Chinese.** Download listening for this PC, offered on the
-  first screen and in Settings when Chinese is chosen.
-- **Trevoci does not understand your Italian or French in Edge.** In Settings, change the
-  browser to Chrome.
+- **Trevoci does not understand you.** Download listening for this PC, offered on the first
+  screen and in Settings for the language chosen there.
 - **It still does not understand you.** In Settings, Copy a performance report says how the last
   attempt to listen ended.
 - **A language stays silent.** In Settings, download the tutors' own voices. No Windows
@@ -67,11 +66,11 @@ Settings switches the sounds and the movement off.
 
 ## What leaves this PC
 
-The conversation with the language model does not, nor does spoken Mandarin once listening for
-this PC is downloaded. Other speech does: Edge sends the microphone
-audio to Microsoft to recognize it, and the tutor's sentences to speak them. In Chrome,
-Google takes that place. For privacy, type instead of speaking and choose the tutor's voice
-"on this PC" in Settings. Those send nothing.
+The conversation with the language model does not, nor does your speech once listening for this
+PC is downloaded. Until then, Edge sends the microphone audio to Microsoft to recognize it.
+Edge also sends the tutor's sentences to Microsoft to speak them. In Chrome, Google takes that
+place. For privacy, download listening and choose the tutor's voice "on this PC" in Settings.
+Those send nothing.
 
 Learning data is in `%APPDATA%\Trevoci\data.json`. Trevoci accepts connections only from
 this PC.
@@ -90,7 +89,7 @@ in `node/`, which runs the readable code in `app/`:
 
 - `main.mjs` is the server that only this PC can reach.
 - `voices.mjs` and `unpack.mjs` download the tutors' voices and speak with them.
-- `hearing.mjs` recognizes Mandarin, and `silero_vad.onnx` tells it where speech begins and ends.
+- `hearing.mjs` recognizes speech, and `silero_vad.onnx` tells it where speech begins and ends.
 - `placement.mjs` reads from Ollama's log how much of the model is on the graphics card.
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
   `microphone.js` and `recorder.js` (recording for the recognition on this PC),
@@ -121,7 +120,9 @@ repository. The library itself comes from npm, at the version and checksum in
 (Apache 2.0). French uses a Piper voice made from the
 [UPMC Pierre](https://github.com/marytts/upmc-pierre-data) recordings (CC BY-SA 4.0). Mandarin is
 recognized by [SenseVoice Small](https://github.com/FunAudioLLM/SenseVoice) (FunASR model
-license), downloaded in the same way, and speech is found by
+license), and Italian and French by
+[Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) (CC BY 4.0), made by Moondream from
+NVIDIA's Parakeet. Both are downloaded in the same way. Speech is found by
 [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), which is included. They
 include data from [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3). The fonts are
 under the Open Font License, beside them in `web/fonts/`.

@@ -309,7 +309,8 @@ export function writeRecap({ id, profile, scene, person, turns, ...options }) {
 
 /**
  * state: "missing" (Ollama is not installed), "stopped", "no-model" or "ready".
- * voices, hearing: "missing", "ready" or "unavailable" (they do not run on this system).
+ * voices: "missing", "ready" or "unavailable" (they do not run on this system).
+ * hearing: the same for the recognizer of each language.
  */
 export async function status(model) {
   const { ollama, ...speech } = await (await fetch("/status")).json();
@@ -325,8 +326,8 @@ export const downloadModel = (model, onProgress) => download("/api/pull", { mode
 
 export const downloadVoices = (onProgress) => download("/voices", {}, onProgress);
 
-/** Downloads the recognizer of Mandarin. */
-export const downloadHearing = (onProgress) => download("/hearing", {}, onProgress);
+/** Downloads the recognizer of a language. */
+export const downloadHearing = (language, onProgress) => download("/hearing", { language }, onProgress);
 
 async function download(path, body, onProgress) {
   const parts = {};

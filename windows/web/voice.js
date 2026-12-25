@@ -1,5 +1,5 @@
-// Speech in, through the browser's own service or, for Mandarin, a recognizer
-// that runs on this PC, and speech out, through the
+// Speech in, through the browser's own service or a recognizer that
+// runs on this PC, and speech out, through the
 // browser's natural voices or, failing those, voices that run on this PC.
 
 import { LANGUAGES } from "./languages.js";
@@ -21,16 +21,16 @@ const ERRORS = {
 };
 
 let session = null; // { stop, abort } while listening
-let here = false; // whether Mandarin is recognized on this PC
-export const useOwnHearing = (ready) => (here = ready);
-const hearsHere = (id) => id === "zh" && here;
+let here = {}; // "ready" for each language that is recognized on this PC
+export const useOwnHearing = (states) => (here = states);
+const hearsHere = (id) => here[id] === "ready";
 
 /** How the last attempt to listen ended, for the performance report. */
 export let lastListening = "";
 
 /** Loads the recognizer on this PC ahead of the first answer, if it is the one in use. */
 export function prepareListening(id) {
-  if (hearsHere(id)) writeDown(new Blob()).catch((error) => console.warn(error));
+  if (hearsHere(id)) writeDown(id, new Blob()).catch((error) => console.warn(error));
 }
 
 /**
@@ -85,12 +85,12 @@ function listenInBrowser(id, pause, mine, { onListening, onPartial, onEnd }) {
 
 const MICROPHONE = { NotAllowedError: "not-allowed", NotFoundError: "audio-capture", NotReadableError: "in-use" };
 
-function listenHere(_, pause, mine, { onListening, onPartial, onEnd }) {
+function listenHere(id, pause, mine, { onListening, onPartial, onEnd }) {
   const cancel = new AbortController();
   const finish = new AbortController();
   mine.stop = () => finish.abort();
   mine.abort = () => cancel.abort();
-  takeDown(pause, { cancel: cancel.signal, finish: finish.signal, onListening, onPartial }).then(
+  takeDown(id, pause, { cancel: cancel.signal, finish: finish.signal, onListening, onPartial }).then(
     (heard) => onEnd(heard, "no-speech"),
     (error) => {
       if (!cancel.signal.aborted) console.warn(error);

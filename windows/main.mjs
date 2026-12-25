@@ -51,8 +51,8 @@ const routes = {
   "GET /api/tags": passToOllama,
   "POST /api/chat": passToOllama,
   "POST /api/pull": passToOllama,
-  "POST /voices": (request, response) => downloadSpeech(response, voices, "the voices"),
-  "POST /hearing": (request, response) => downloadSpeech(response, hearing, "Chinese listening"),
+  "POST /voices": (_, response) => downloadSpeech(response, voices.install, "the voices"),
+  "POST /hearing": downloadHearing,
   "POST /hear": hear,
   "POST /speak": speak,
 };
@@ -161,13 +161,13 @@ function holdWindow(_, response) {
 // ---- Voices and listening ----------------------------------------------------
 
 /** Reports progress in the same form as Ollama does for its models. */
-async function downloadSpeech(response, source, what) {
+async function downloadSpeech(response, install, what) {
   const stopped = new AbortController();
   response.on("close", () => stopped.abort());
   response.writeHead(200, { "Content-Type": "application/x-ndjson" });
   const report = (line) => response.write(JSON.stringify(line) + "\n");
   try {
-    await source.install(report, stopped.signal);
+    await install(report, stopped.signal);
   } catch (error) {
     if (!stopped.signal.aborted) {
       console.error("Download:", error);
@@ -175,6 +175,13 @@ async function downloadSpeech(response, source, what) {
     }
   }
   response.end();
+}
+
+/** Downloads the recognizer of one language. */
+async function downloadHearing(request, response) {
+  const { language } = (await readJSON(request, 1 << 10)) ?? {};
+  if (!hearing.knows(language)) return answer(response, 400, "not a known language");
+  return downloadSpeech(response, (...report) => hearing.install(language, ...report), "the recognizer");
 }
 
 /** Answers with a WAV file. With no text it only loads the voice. */
@@ -187,12 +194,13 @@ async function speak(request, response) {
   else answer(response, 204);
 }
 
-/** Writes down a recording of Mandarin. An empty one only loads the recognizer. */
+/** Writes down a recording, in the language that the address names. An empty one only loads the recognizer. */
 async function hear(request, response) {
   const recording = await readBody(request, MAX_RECORDING);
   if (!recording) return answer(response, 413, "too long");
-  if (hearing.state() !== "ready") return answer(response, 404, "not downloaded");
-  json(response, await hearing.hear(recording));
+  const language = new URL(request.url, PAGE).searchParams.get("language");
+  if (!hearing.knows(language) || hearing.states()[language] !== "ready") return answer(response, 404, "not downloaded");
+  json(response, await hearing.hear(recording, language));
 }
 
 // ---- Ollama --------------------------------------------------------------------
@@ -220,7 +228,7 @@ async function status(_, response) {
     ollama = findOllama() ? "stopped" : "missing";
     if (ollama === "stopped") startOllama();
   }
-  json(response, { ollama, voices: voices.state(), hearing: hearing.state() });
+  json(response, { ollama, voices: voices.state(), hearing: hearing.states() });
 }
 
 /** What the interface needs to tell whether the model runs on the graphics card. */
