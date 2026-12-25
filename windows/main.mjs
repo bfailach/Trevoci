@@ -56,7 +56,7 @@ const routes = {
   "POST /hearing": downloadHearing,
   "POST /hear": hear,
   "POST /speak": speak,
-  "POST /tones": checkTones,
+  "POST /tones": compareTones,
 };
 
 function answer(response, code, body, type = "text/plain; charset=utf-8") {
@@ -206,12 +206,12 @@ async function hear(request, response) {
 }
 
 /** Compares the tones in a recording with those of the Chinese sentence in the address. */
-async function checkTones(request, response) {
+async function compareTones(request, response) {
   const recording = await readBody(request, MAX_RECORDING);
   if (!recording) return answer(response, 413, "too long");
   if (hearing.states().zh !== "ready") return answer(response, 404, "not downloaded");
   const sentence = new URL(request.url, PAGE).searchParams.get("sentence") ?? "";
-  json(response, await tones.check(recording, sentence));
+  json(response, await tones.compare(recording, sentence));
 }
 
 // ---- Ollama --------------------------------------------------------------------

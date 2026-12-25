@@ -1,10 +1,11 @@
-// Checks the tones of spoken Mandarin: follows the pitch of the voice, finds
-// where each syllable of a known sentence was said, and has a small network,
-// trained on native speakers, say which tone each one sounds like. The network
-// hears only pitch, loudness and timing, never which syllable or word it is.
+// Shows the tones of spoken Mandarin: follows the pitch of a voice, and finds
+// where each syllable of a known sentence was said, so that the learner can
+// compare the curves with the tutor's. It does not judge them. A network that did
+// was tried and was wrong too often, see the README.
 
-import { readFileSync } from "node:fs";
 import { pinyin } from "pinyin-pro";
+import { hearCharacters } from "./hearing.mjs";
+import * as voices from "./voices.mjs";
 
 export const RATE = 16000; // samples a second
 export const FRAMES = 100; // pitch measurements a second
@@ -109,32 +110,23 @@ export function pitch(samples) {
 
 /**
  * The syllables of a text, as they are spoken: 一 and 不 change their tone, and
- * a third tone before another becomes a second. `tones` holds every tone that
- * is right there, 5 being the neutral one.
+ * a third tone before another becomes a second. 5 is the neutral tone.
  */
 export function syllables(text) {
   const all = [];
   let joined = false; // no punctuation since the last syllable
   for (const { origin, pinyin: spoken, isZh, num } of pinyin(text, { type: "all" })) {
-    if (!isZh) {
-      if (origin.trim()) joined = false;
-      continue;
-    }
-    all.push({ text: origin, pinyin: spoken, base: plain(spoken), tones: [num || 5], joined });
-    joined = true;
+    if (isZh) all.push({ text: origin, pinyin: spoken, base: plain(spoken), tone: num || 5, joined });
+    if (isZh || origin.trim()) joined = isZh;
   }
-  const lexical = pinyin(text, { type: "all", toneSandhi: false }).filter((s) => s.isZh);
+  const third = all.map((s) => s.tone === 3);
   all.forEach((s, i) => {
-    const next = all[i + 1];
-    if (s.tones[0] === 3 && next?.joined && lexical[i + 1].num === 3) s.tones = [2, 3];
-    // Many syllables may be said with or without their full tone.
-    if (s.tones[0] === 5) s.tones = [...new Set([5, ...readings(s.text)])];
+    if (third[i] && third[i + 1] && all[i + 1].joined) s.tone = 2;
   });
   return all;
 }
 
 const plain = (spoken) => spoken.normalize("NFD").replace(/[\u0300\u0301\u0304\u030c]/g, "").normalize("NFC");
-const readings = (character) => pinyin(character, { type: "all", multiple: true }).map((s) => s.num || 5);
 
 const START = /^([zcs]h|[bpmfdtnlgkhjqxrzcsyw])?/;
 const unlike = (a, b) => {
@@ -167,31 +159,7 @@ export function align(wanted, heard) {
   return found;
 }
 
-// ---- Judging -------------------------------------------------------------------
-
-const CHANNELS = 48;
-const REACH = [1, 2, 4, 8, 1]; // how far apart each layer of the network looks
-const INPUTS = 5;
-const LATER = 6; // frames from the recognizer's mark to where the answer is read
-const MARGIN = 10;
-
-/** What the network is given: pitch around the speaker's middle, voice, clearness, loudness and where syllables are. */
-export function features({ hz, clear, level }, marks) {
-  const count = hz.length + 2 * MARGIN;
-  const input = Array.from({ length: INPUTS }, () => new Float32Array(count));
-  const middle = middlePitch(hz);
-  const loudest = level.reduce((a, b) => Math.max(a, b), -Infinity);
-  input[3].fill(-1);
-  hz.forEach((h, i) => {
-    const at = i + MARGIN;
-    input[0][at] = h && (semitones(h) - middle) / 5;
-    input[1][at] = h ? 1 : 0;
-    input[2][at] = clear[i];
-    input[3][at] = Math.max((level[i] - loudest) / 20, -2) + 1;
-  });
-  for (const mark of marks) input[4].fill(1, mark + MARGIN, Math.min(mark + 6, hz.length) + MARGIN);
-  return input;
-}
+// ---- Comparing a sentence -------------------------------------------------------
 
 const semitones = (hz) => 12 * Math.log2(hz);
 
@@ -200,81 +168,23 @@ function middlePitch(hz) {
   return all.length ? (all[(all.length - 1) >> 1] + all[all.length >> 1]) / 2 : 0;
 }
 
-/** Reads the weights: for each layer the kernel (outputs, inputs, width), then the offsets. */
-export function readNetwork(file) {
-  const numbers = new Float32Array(file.buffer.slice(file.byteOffset, file.byteOffset + file.length));
-  let at = 0;
-  const layer = (inputs, outputs, width, reach, stride = 1) => {
-    const kernel = numbers.subarray(at, (at += inputs * outputs * width));
-    const offsets = numbers.subarray(at, (at += outputs));
-    return { inputs, outputs, width, reach, stride, kernel, offsets };
-  };
-  const layers = [layer(INPUTS, CHANNELS, 5, 1, 2), ...REACH.map((reach) => layer(CHANNELS, CHANNELS, 5, reach)), layer(CHANNELS, 5, 1, 1)];
-  if (at !== numbers.length) throw new Error("the tone network has an unexpected size");
-  return layers;
-}
-
-function apply({ inputs, outputs, width, reach, stride, kernel, offsets }, input) {
-  const count = Math.ceil(input[0].length / stride);
-  return Array.from({ length: outputs }, (_, o) => {
-    const out = new Float32Array(count).fill(offsets[o]);
-    for (let i = 0; i < inputs; i++) {
-      for (let w = 0; w < width; w++) {
-        const weight = kernel[(o * inputs + i) * width + w];
-        const shift = (w - (width >> 1)) * reach;
-        const from = input[i];
-        for (let t = 0; t < count; t++) {
-          const at = t * stride + shift;
-          if (at >= 0 && at < from.length) out[t] += weight * from[at];
-        }
-      }
-    }
-    return out;
-  });
-}
-
-/** For each mark, the likelihood of the tones 1 to 4 and the neutral one. */
-export function likelihoods(network, sound, marks) {
-  let x = features(sound, marks);
-  network.forEach((layer, n) => {
-    const y = apply(layer, x);
-    if (n === network.length - 1) return (x = y);
-    x = y.map((channel, c) => channel.map((v, t) => Math.max(v, 0) + (n ? x[c][t] : 0)));
-  });
-  return marks.map((mark) => {
-    const at = Math.min((mark + MARGIN + LATER) >> 1, x[0].length - 1); // the first layer halves the rate
-    const powers = x.map((channel) => Math.exp(channel[at]));
-    const sum = powers.reduce((a, b) => a + b);
-    return powers.map((p) => p / sum);
-  });
-}
-
-// ---- Checking a sentence ---------------------------------------------------------
-
-let network;
-const load = () => (network ??= readNetwork(readFileSync(new URL("tones.bin", import.meta.url))));
-
 const STEPS = 12; // points of each syllable's curve
 const REACHES = 0.45; // seconds that a syllable's curve may last
 
 /**
- * Follows a known sentence through a recording. Gives, for each syllable, the
- * likelihoods of the tones and the curve of the pitch, in semitones from the
- * speaker's middle and null where there is no voice. A syllable that was not
- * recognized has neither.
+ * Follows a known sentence through a recording. Gives the pitch curve of each
+ * syllable, in semitones from the speaker's middle and null where there is no
+ * voice. A syllable that was not recognized has no curve.
  */
 export function follow({ samples, characters }, wanted) {
-  const heard = syllables(characters.map(([character]) => character).join(""));
-  const places = align(wanted, heard);
-  const sound = pitch(samples);
+  const places = align(wanted, syllables(characters.map(([character]) => character).join("")));
+  const { hz } = pitch(samples);
   const marks = characters.map(([, second]) => Math.round(second * FRAMES));
-  const said = characters.length ? likelihoods(load(), sound, marks) : [];
-  const middle = middlePitch(sound.hz);
+  const middle = middlePitch(hz);
   return places.map((place) => {
     if (place < 0) return null;
     const from = marks[place];
-    const to = Math.min(marks[place + 1] ?? Infinity, from + REACHES * FRAMES, sound.hz.length);
-    return { said: said[place], curve: curve(sound.hz.subarray(from, to), middle) };
+    return curve(hz.subarray(from, Math.min(marks[place + 1] ?? Infinity, from + REACHES * FRAMES, hz.length)), middle);
   });
 }
 
@@ -287,4 +197,48 @@ function curve(hz, middle) {
     const h = part[Math.round((i / (STEPS - 1)) * (part.length - 1))];
     return h ? Math.round((semitones(h) - middle) * 10) / 10 : null;
   });
+}
+
+const RECENT = 20;
+const spoken = new Map(); // how the tutor says the last few sentences
+
+/** Follows the tutor's own voice through a sentence, or resolves null if it is not on this PC. */
+function followTutor(sentence, wanted) {
+  if (!voices.has("zh")) return null;
+  if (!spoken.has(sentence)) {
+    if (spoken.size >= RECENT) spoken.delete(spoken.keys().next().value);
+    const following = voices.say("zh", sentence, 0.85, () => false).then(async (file) => file && follow(await hearCharacters(slower(file)), wanted));
+    spoken.set(sentence, following);
+    following.catch(() => spoken.delete(sentence));
+  }
+  return spoken.get(sentence);
+}
+
+/** The samples of a WAV file from `voices.wav`, at the rate that is used here. */
+function slower(file) {
+  const step = file.readUInt32LE(24) / RATE;
+  const count = (file.length - 44) >> 1;
+  const at = (i) => file.readInt16LE(44 + 2 * Math.min(i, count - 1));
+  const out = Buffer.alloc(Math.floor(count / step) * 2);
+  for (let i = 0; i < out.length / 2; i++) {
+    const place = i * step;
+    const before = Math.floor(place);
+    out.writeInt16LE(Math.round(at(before) + (at(before + 1) - at(before)) * (place - before)), i * 2);
+  }
+  return out;
+}
+
+/**
+ * The curves of a recording of a known sentence, beside the tutor's. Without the
+ * tutor's voice there is nothing to compare with: in a real sentence even a right
+ * tone is far from its shape in a textbook. `spoken` tells whether there is.
+ */
+export async function compare(recording, sentence) {
+  const wanted = syllables(sentence);
+  const own = follow(await hearCharacters(recording), wanted);
+  const tutor = await Promise.resolve(followTutor(sentence, wanted)).catch((error) => console.error("The tutor's tones:", error));
+  return {
+    spoken: Boolean(tutor),
+    syllables: wanted.map(({ text, pinyin, tone }, i) => ({ text, pinyin, tone, own: own[i], model: tutor?.[i] ?? null })),
+  };
 }

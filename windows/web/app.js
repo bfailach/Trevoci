@@ -7,7 +7,7 @@ import { whoReturns } from "./encounters.js";
 import * as voice from "./voice.js";
 import { enliven, nudge } from "./glass.js";
 import * as sounds from "./sounds.js";
-import { checkTones, tonesView } from "./tones.js";
+import { readTones, tonesView } from "./tones.js";
 import { mark, setStage, stage } from "./stage.js";
 
 const app = document.getElementById("app");
@@ -212,9 +212,11 @@ function line(item, index) {
     ${item.ready ? `<div class="links"><button data-do="replay" data-arg="${index}">Play again</button><button data-do="slow" data-arg="${index}">Slower</button></div>` : ""}</div>`;
 }
 
-/** Offers to check the tones of a sentence that needed no correction, or shows them. */
-const ownTones = ({ recording, tones }, index) =>
-  tones ? tonesView(tones, current().tutor) : recording && store.state.current === "zh" ? `<div class="links"><button data-do="tones" data-arg="${index}">Check my tones</button></div>` : "";
+const READING = `<p class="small soft">Reading the tones</p>`;
+
+/** Offers to compare the tones of a sentence that needed no correction, or shows them. */
+const ownTones = ({ recording, reading, tones }, index) =>
+  reading ? READING : tones ? tonesView(tones, current().tutor) : recording && store.state.current === "zh" ? `<div class="links"><button data-do="tones" data-arg="${index}">Compare my tones</button></div>` : "";
 
 /** What was said, with the words that the correction does not keep out of focus. */
 const blur = (said, better) => mark(said, compare(said, better, store.state.current)).map(({ text, off }) => (off ? `<span class="off">${esc(text)}</span>` : esc(text))).join("");
@@ -222,7 +224,7 @@ const blur = (said, better) => mark(said, compare(said, better, store.state.curr
 function correction(fix, index) {
   const tries = fix.result
     ? `<p lang="${current().speech}">${fix.result.map((u) => `<span class="unit ${u.heard ? "" : "missed"}">${esc(u.text)}</span>`).join(store.state.current === "zh" ? "" : " ")}</p>
-       <p class="small soft">${fix.result.every((u) => u.heard) ? "Every word was understood." : "Underlined parts were not recognized."}</p>${fix.tones ? tonesView(fix.tones, current().tutor) : ""}`
+       <p class="small soft">${fix.result.every((u) => u.heard) ? "Every word was understood." : "Underlined parts were not recognized."}</p>${fix.reading ? READING : fix.tones ? tonesView(fix.tones, current().tutor) : ""}`
     : "";
   const { said, better } = fix;
   return `<div class="fix"><p class="tag">Out of focus</p><p class="said" lang="${current().speech}">${blur(said, better)}</p>
@@ -669,17 +671,20 @@ function listenForAnswer() {
   record(answer);
 }
 
-/** Checks the tones of a recording, and keeps the result in `place.tones`. */
+/** Follows the tones in a recording, and keeps the result in `place.tones`. */
 async function findTones(place, recording, sentence) {
   const t = talk;
+  place.reading = true;
+  refreshTalk();
   try {
-    place.tones = await checkTones(recording, sentence, t.abort.signal);
-    if (live(t)) refreshTalk();
+    place.tones = await readTones(recording, sentence, t.abort.signal);
   } catch (error) {
     if (error.name === "AbortError") return;
     console.warn(error);
-    toast("The tones could not be checked.");
+    toast("The tones could not be read.");
   }
+  place.reading = false;
+  if (live(t)) refreshTalk();
 }
 
 function closeTalk() {

@@ -110,7 +110,7 @@ await context.addInitScript(() => {
 });
 const page = await context.newPage();
 page.on("pageerror", (e) => problems.push(String(e)));
-page.on("console", (m) => m.type() === "error" && !/500|speaking failed|listening failed/.test(m.text()) && problems.push(m.text()));
+page.on("console", (m) => m.type() === "error" && !/500|speaking failed|listening failed|reading the tones failed/.test(m.text()) && problems.push(m.text()));
 // Every picture and font must arrive.
 page.on("response", (r) => r.status() === 404 && problems.push(r.url()));
 const shot = (name, p = page) => p.screenshot({ path: `${out}/${name}.png` });
@@ -385,12 +385,13 @@ await context.route("**/hearing", (route) => {
 });
 const heard = [];
 const heardIn = new Set();
+let heardText = "我吃了面条";
 await context.route("**/hear?*", (route) => {
   heardIn.add(new URL(route.request().url()).searchParams.get("language"));
   const size = route.request().postDataBuffer()?.length ?? 0;
   if (size) heard.push(size);
   if (hearingFails) return route.fulfill({ status: 500 });
-  return route.fulfill({ json: { text: size ? "我吃了面条" : "", silence: heard.length < 4 ? 100 : 1600 } });
+  return route.fulfill({ json: { text: size ? heardText : "", silence: heard.length < 4 ? 100 : 1600 } });
 });
 await page.reload();
 await page.waitForSelector(".notice");
@@ -408,6 +409,35 @@ assert.equal(heard.length, 4);
 assert.deepEqual([...heardIn], ["zh"]);
 assert.ok(heard.every((size, i) => i === 0 || size > heard[i - 1]), "each recording holds all of the answer so far");
 await page.waitForSelector(".tutor .links");
+
+// The tones are drawn for a correction that is said again, and for a sentence that needed none.
+const toned = [];
+let tonesFail = false;
+await context.route("**/tones?*", (route) => {
+  if (tonesFail) return route.fulfill({ status: 500 });
+  const sentence = new URL(route.request().url()).searchParams.get("sentence");
+  toned.push([sentence, route.request().postDataBuffer().length > 0]);
+  const fall = Array.from({ length: 12 }, (_, i) => 6 - i);
+  const syllables = [["我", "wǒ", 3], ["昨", "zuó", 2], ["天", "tiān", 1], ["吃", "chī", 1], ["了", "le", 5], ["面", "miàn", 4], ["条", "tiáo", 2]]
+    .map(([text, pinyin, tone], i) => ({ text, pinyin, tone, own: i === 2 ? null : fall, model: fall.toReversed() }));
+  return route.fulfill({ json: { spoken: true, syllables } });
+});
+await page.waitForSelector(".fix");
+await tap("tryFix");
+await page.waitForSelector(".fix .tones >> text=not heard");
+assert.equal(await page.locator(".tones li").count(), 7);
+await page.locator(".tones").scrollIntoViewIfNeeded();
+await shot("16-tones");
+heardText = "我昨天吃了面条";
+turn = 1;
+await page.keyboard.press("Space");
+await page.click("text=Compare my tones");
+await page.waitForSelector(".mine + .tones");
+assert.deepEqual(toned, [["我昨天吃了面条。", true], ["我昨天吃了面条", true]]);
+tonesFail = true;
+await page.locator('[data-do="tryFix"]').first().click();
+await page.waitForSelector("text=The tones could not be read");
+await page.waitForSelector("#stage.idle");
 hearingFails = true;
 await page.keyboard.press("Space");
 await page.waitForSelector("text=Listening on this PC failed");

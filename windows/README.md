@@ -41,6 +41,11 @@ Listening practice keeps the tutor's words hidden until you answer. You can also
 what you heard and see what you missed; for Chinese, pinyin without tones will do. Hide text
 does the same in any conversation.
 
+After you say a Chinese sentence, Compare my tones draws the pitch of each syllable beside Lin
+Yue's. Say it, under a correction, does so as well. This needs listening for this PC. Lin
+Yue's line comes from the voice that runs on this PC, so it needs the tutors' own voices too,
+even if you hear another one.
+
 The orb shows how the tutor takes what you say: happy, amused, surprised, curious, sad,
 worried, annoyed, confused, proud or touched. Its light and outline move with the mood.
 
@@ -81,6 +86,12 @@ this PC.
   correction as good advice, not as a rule book.
 - Say it again shows which words were recognized. It is not a pronunciation score, and a
   Mandarin tone error can go unnoticed when context gives the word away.
+- Trevoci draws your tones but does not say whether they are right. A judge was tried: a small
+  network that hears only the pitch, loudness and timing. On 945 recordings of native speakers
+  reading sentences ([FLEURS](https://huggingface.co/datasets/google/fleurs), kept out of its
+  training) it named 61% of the tones correctly. Set to call 5% of right tones wrong, which is
+  about one false alarm in every three sentences of seven syllables, it noticed 42% of wrong
+  ones. That is not good enough to correct anybody. It was not measured on learners.
 
 ## How it is put together
 
@@ -90,6 +101,8 @@ in `node/`, which runs the readable code in `app/`:
 - `main.mjs` is the server that only this PC can reach.
 - `voices.mjs` and `unpack.mjs` download the tutors' voices and speak with them.
 - `hearing.mjs` recognizes speech, and `silero_vad.onnx` tells it where speech begins and ends.
+- `tones.mjs` follows the pitch of a Chinese sentence, syllable by syllable. The pinyin comes
+  from [pinyin-pro](https://github.com/zh-lx/pinyin-pro) (MIT). `web/tones.js` draws the curves.
 - `placement.mjs` reads from Ollama's log how much of the model is on the graphics card.
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
   `microphone.js` and `recorder.js` (recording for the recognition on this PC),
