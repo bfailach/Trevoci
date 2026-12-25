@@ -46,20 +46,27 @@ textarea{resize:vertical}
 .languages button:hover{color:#fff}
 .languages [aria-pressed=true]{color:#fff;font-weight:500;box-shadow:inset 0 3px #fff}
 
-/* The mask. Only opacity and position change, which the graphics card does almost for free. */
-.stage{position:relative;overflow:hidden;display:grid;place-items:center;background:radial-gradient(closest-side,#1b1c21,#0b0b0d 60%,#050506)}
-.mask{position:relative;height:100%;max-width:100%;aspect-ratio:2/3;transition:transform .5s ease-out}
-.mask img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0}
-.mask .rest{opacity:1}
-.mask .pixels{transition:opacity .35s}
-.thinking .pixels{opacity:1}
-.listening .mask{transform:rotate(-3deg) scale(1.05)}
-.talking .half{animation:half .56s steps(1) infinite}
-.talking .open{animation:open .56s steps(1) infinite}
-.talking .rest{animation:rest .56s steps(1) infinite}
-@keyframes rest{0%{opacity:1}25%,100%{opacity:0}}
-@keyframes half{0%{opacity:0}25%{opacity:1}50%{opacity:0}75%,100%{opacity:1}}
-@keyframes open{0%{opacity:0}50%{opacity:1}75%,100%{opacity:0}}
+/* The orb. Only opacity and position change, which the graphics card does almost for free. */
+.stage{position:relative;overflow:hidden;display:grid;place-items:center;container-type:size}
+.orb{position:relative;width:min(100cqw,100cqh,720px);aspect-ratio:1;transition:transform .5s ease-out}
+.orb>*{position:absolute;inset:0;width:100%;height:100%}
+.orb svg{fill:#f4f9ff;opacity:0}
+.idle .open,.idle .smile,.talking .open,.talking .full,.listening .wide,.listening .small,.thinking .up,.thinking .dot{opacity:1}
+.listening .orb{transform:rotate(-4deg) scale(1.03)}
+.idle .open,.talking .open{animation:look 5s steps(1) infinite}
+.idle .shut,.talking .shut{animation:blink 5s steps(1) infinite}
+.thinking .dot{animation:dot 1.2s steps(1) infinite}
+.thinking .two{animation-delay:.2s}
+.thinking .three{animation-delay:.4s}
+.talking .half{animation:half .72s steps(1) infinite}
+.talking .full{animation:full .72s steps(1) infinite}
+.talking .round{animation:round .72s steps(1) infinite}
+@keyframes look{0%{opacity:1}96%,99%{opacity:0}99.1%,100%{opacity:1}}
+@keyframes blink{0%{opacity:0}96%,99%{opacity:1}99.1%,100%{opacity:0}}
+@keyframes dot{0%{opacity:1}50%,100%{opacity:.15}}
+@keyframes half{0%{opacity:1}20%{opacity:0}40%{opacity:1}60%{opacity:0}80%,100%{opacity:1}}
+@keyframes full{0%{opacity:0}20%{opacity:1}40%,100%{opacity:0}}
+@keyframes round{0%{opacity:0}60%{opacity:1}80%,100%{opacity:0}}
 
 .home{flex:1;min-height:0;display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,1.35fr) minmax(260px,1fr);grid-template-rows:minmax(0,1fr);gap:16px;padding:0 32px;align-items:center}
 .home>*{max-height:100%;overflow-y:auto}

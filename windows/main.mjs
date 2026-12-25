@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { placement } from "./placement.mjs";
 import * as voices from "./voices.mjs";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 const PORT = 47813;
 const PAGE = `http://localhost:${PORT}`;
 const OLLAMA = "http://127.0.0.1:11434";
