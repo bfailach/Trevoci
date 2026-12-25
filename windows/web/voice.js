@@ -1,7 +1,9 @@
-// Speech in, through the browser's own service, and speech out, through the
+// Speech in, through the browser's own service or, for Mandarin, a recognizer
+// that runs on this PC, and speech out, through the
 // browser's natural voices or, failing those, voices that run on this PC.
 
 import { LANGUAGES } from "./languages.js";
+import { takeDown, writeDown } from "./microphone.js";
 
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 export const canListen = Boolean(Recognition);
@@ -10,56 +12,99 @@ export const canListen = Boolean(Recognition);
 const ERRORS = {
   "no-speech": "I heard nothing. Try again.",
   "audio-capture": "No microphone was found. Check it in Windows Settings, Sound.",
+  "in-use": "Another program is using the microphone. Close it and try again.",
+  "failed-here": "Listening on this PC failed. Close Trevoci, wait a minute and start it again. You can still type.",
   "not-allowed": "Trevoci may not use the microphone. Click the icon at the left of the address or title bar and allow it.",
   "service-not-allowed": "This browser does not recognize speech here. Choose the other browser in Settings.",
   network: "The browser's speech recognition needs the internet. You can still type.",
   "language-not-supported": "This browser does not recognize this language. Choose the other browser in Settings.",
 };
 
-let session = null;
+let session = null; // { stop, abort } while listening
+let here = false; // whether Mandarin is recognized on this PC
+export const useOwnHearing = (ready) => (here = ready);
+const hearsHere = (id) => id === "zh" && here;
+
+/** How the last attempt to listen ended, for the performance report. */
+export let lastListening = "";
+
+/** Loads the recognizer on this PC ahead of the first answer, if it is the one in use. */
+export function prepareListening(id) {
+  if (hearsHere(id)) writeDown(new Blob()).catch((error) => console.warn(error));
+}
 
 /**
  * Records one utterance, which ends `pause` milliseconds after the last word.
  * handlers: onListening, onPartial(text), onHeard(text), onError(message)
  */
-export function listen(language, pause, handlers) {
+export function listen(id, pause, handlers) {
   stopSpeaking();
   cancelListening();
+  const [name, start] = hearsHere(id) ? ["on this PC", listenHere] : ["by the browser", listenInBrowser];
+  const mine = {};
+  const ifMine = (act) => (value) => session === mine && act(value);
+  session = mine;
+  start(id, pause, mine, {
+    onListening: ifMine(handlers.onListening),
+    onPartial: ifMine(handlers.onPartial),
+    onEnd: (heard, problem) => {
+      if (session !== mine) return;
+      session = null;
+      lastListening = `${id}, ${name}: ${heard ? "understood" : problem}`;
+      if (heard) handlers.onHeard(heard);
+      else handlers.onError(ERRORS[problem] ?? `Speech recognition stopped (${problem}). Try again.`);
+    },
+  });
+}
+
+function listenInBrowser(id, pause, mine, { onListening, onPartial, onEnd }) {
   const recognition = new Recognition();
-  const mine = (session = { recognition });
+  mine.stop = () => recognition.stop();
+  mine.abort = () => recognition.abort();
   let heard = "";
   let problem = "no-speech";
   let ending;
 
-  recognition.lang = language;
+  recognition.lang = LANGUAGES[id].speech;
   recognition.continuous = true;
   recognition.interimResults = true;
-  recognition.onstart = () => session === mine && handlers.onListening();
+  recognition.onstart = onListening;
   recognition.onresult = (event) => {
-    if (session !== mine) return;
-    const joint = language.startsWith("zh") ? "" : " ";
-    heard = Array.from(event.results, (r) => r[0].transcript.trim()).join(joint).trim();
-    handlers.onPartial(heard);
+    heard = Array.from(event.results, (r) => r[0].transcript.trim()).join(id === "zh" ? "" : " ").trim();
+    onPartial(heard);
     clearTimeout(ending);
     ending = setTimeout(() => recognition.stop(), pause);
   };
   recognition.onerror = (event) => (problem = event.error);
   recognition.onend = () => {
     clearTimeout(ending);
-    if (session !== mine) return;
-    session = null;
-    if (heard) handlers.onHeard(heard);
-    else handlers.onError(ERRORS[problem] ?? "Speech recognition stopped. Try again.");
+    onEnd(heard, problem);
   };
   recognition.start();
 }
 
-export const finishListening = () => session?.recognition.stop();
+const MICROPHONE = { NotAllowedError: "not-allowed", NotFoundError: "audio-capture", NotReadableError: "in-use" };
+
+function listenHere(_, pause, mine, { onListening, onPartial, onEnd }) {
+  const cancel = new AbortController();
+  const finish = new AbortController();
+  mine.stop = () => finish.abort();
+  mine.abort = () => cancel.abort();
+  takeDown(pause, { cancel: cancel.signal, finish: finish.signal, onListening, onPartial }).then(
+    (heard) => onEnd(heard, "no-speech"),
+    (error) => {
+      if (!cancel.signal.aborted) console.warn(error);
+      onEnd("", MICROPHONE[error.name] ?? "failed-here");
+    },
+  );
+}
+
+export const finishListening = () => session?.stop();
 
 export function cancelListening() {
   const old = session;
   session = null;
-  old?.recognition.abort();
+  old?.abort();
 }
 
 export const isListening = () => session !== null;

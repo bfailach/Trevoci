@@ -1,6 +1,6 @@
 import { LANGUAGES, LEVELS, SCENES } from "./languages.js";
 import * as store from "./store.js";
-import { MODELS, OPENING, TutorError, check, downloadModel, downloadVoices, inventEncounter, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
+import { MODELS, OPENING, TutorError, check, downloadHearing, downloadModel, downloadVoices, inventEncounter, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
 import { compare } from "./compare.js";
 import * as voice from "./voice.js";
 import { mark, setStage, stage } from "./stage.js";
@@ -15,6 +15,7 @@ const MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
 let view = "setup";
 let setup = { state: "checking" };
 let ownVoices = "unavailable"; // the tutors' own: "ready", "missing" or "unavailable"
+let ownHearing = "unavailable"; // the recognizer of Mandarin on this PC, likewise
 let skipVoices = false;
 let pace = null; // how long the last reply took: { words, sound, speed }
 let engine = null; // where the model runs, as last reported
@@ -43,8 +44,9 @@ function go(next) {
 
 // ---- Screens ---------------------------------------------------------------
 
-const amount = (done, total) => (total && done === total ? "Unpacking, which can take two minutes" : total ? `${(done / 1e9).toFixed(1)} of ${(total / 1e9).toFixed(1)} GB` : "Connecting");
+const amount = (done, total) => (total && done === total ? "Unpacking, which can take two minutes" : total ? total < 1e9 ? `${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB` : `${(done / 1e9).toFixed(1)} of ${(total / 1e9).toFixed(1)} GB` : "Connecting");
 const VOICES_SIZE = "0.5 GB";
+const HEARING_SIZE = "160 MB";
 
 function setupScreen() {
   const m = MODELS[store.state.model];
@@ -60,9 +62,12 @@ function setupScreen() {
     "no-voices": `<h1>Download the tutors' voices</h1><p>Nerina, Bastien and Lin Yue speak with voices that run on this PC, about ${VOICES_SIZE}. This happens once, and nothing needs to be installed in Windows.</p>
       <button class="primary" data-do="downloadVoices">Download the voices</button>
       <button class="quiet" data-do="skipVoices">Use the browser's voices for now</button>`,
+    "no-hearing": `<h1>Download Chinese listening</h1><p>Lin Yue understands you with a recognizer that runs on this PC, about ${HEARING_SIZE}. This happens once.</p>
+      <button class="primary" data-do="downloadHearing">Download Chinese listening</button>
+      <button class="quiet" data-do="checkSetup">Use the browser's recognition for now</button>`,
     downloading: `<h1>Downloading</h1><progress id="progress" max="100" value="${total ? (done / total) * 100 : 0}"></progress><p class="soft" id="amount">${amount(done, total)}</p><p>Keep this window open. If it stops, start it again.</p>`,
   }[state];
-  return `${header()}<div class="page">${stage(["missing", "no-model", "no-voices"].includes(state) ? "idle" : "thinking")}<div class="body">${error ? `<p class="problem">${esc(error)}</p>` : ""}${inside}</div></div>`;
+  return `${header()}<div class="page">${stage(["missing", "no-model", "no-voices", "no-hearing"].includes(state) ? "idle" : "thinking")}<div class="body">${error ? `<p class="problem">${esc(error)}</p>` : ""}${inside}</div></div>`;
 }
 
 const header = (inside = "") => `<header class="bar"><b class="logo">trevoci</b>${inside}</header>`;
@@ -106,6 +111,8 @@ async function checkEngine() {
 const levelOptions = (chosen) => Object.entries(LEVELS).map(([id, label]) =>
   `<option value="${id}" ${id === chosen ? "selected" : ""}>${id} · ${label}</option>`).join("");
 
+const lacksHearing = () => store.state.current === "zh" && ownHearing === "missing";
+
 function home() {
   const l = current();
   const p = store.lang();
@@ -116,7 +123,7 @@ function home() {
         <label>Your ${l.name} level<select id="level" name="level">${levelOptions("A1")}</select></label>
         <label>Why are you learning it? (optional)<input id="goal" name="goal" maxlength="200" autocomplete="off"></label>
         <button class="primary">Meet ${l.tutor}</button></form>`;
-  return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}<div class="home">
+  return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}${lacksHearing() ? `<p class="notice">Chinese speech is recognized by the online service of the browser, which can fail. <button data-do="downloadHearing">Download listening for this PC, ${HEARING_SIZE}</button></p>` : ""}<div class="home">
     <div class="hello"><h1 lang="${l.speech}">${l.hello}</h1><p class="soft">${l.tutor}, ${l.place}${p.level ? `. Level ${p.level}` : ""}</p>
       ${p.level ? `<button class="primary" data-do="talk" data-arg="free">${MIC}Just talk</button><button class="quiet" data-do="surprise">Random encounter</button>` : ""}
       ${due ? `<button class="link" data-do="go" data-arg="review">${due} ${due === 1 ? "card" : "cards"} to review</button>` : ""}
@@ -237,13 +244,14 @@ function settingsScreen() {
     <label>${current().name} voice<select id="voice" data-change="voice">${voiceOptions()}</select></label>
     <button class="quiet" data-do="tryVoice">Hear this voice</button>
     ${ownVoices === "missing" ? `<button class="quiet" data-do="downloadVoices">Download the tutors' own voices, ${VOICES_SIZE}</button>` : ""}
+    ${lacksHearing() ? `<button class="quiet" data-do="downloadHearing">Download Chinese listening, ${HEARING_SIZE}</button>` : ""}
     <label>Language model<select id="model" data-change="model">${Object.entries(MODELS).map(([id, m]) => `<option value="${id}" ${id === s.model ? "selected" : ""}>${m.name} · ${m.note}</option>`).join("")}</select></label>
     </div><div class="stack">
-    <div class="stack"><h2>Browser</h2><p class="small soft">Edge has the most natural voices, and they need the internet. If it does not understand your speech, use Chrome.</p>
+    <div class="stack"><h2>Browser</h2><p class="small soft">Edge has the most natural voices, and they need the internet. If it does not understand your Italian or French, use Chrome.</p>
       <label>Open Trevoci in<select id="browser" data-change="browser">${[["edge", "Microsoft Edge"], ["chrome", "Google Chrome"]].map(([v, n]) => `<option value="${v}" ${v === s.browser ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
     <div class="stack"><h2>Performance</h2><p id="engine">${performanceText()}</p>${pace ? `<p class="soft">${paceText()}</p>` : ""}
       <button class="quiet" data-do="report">Copy a performance report</button></div>
-    <div class="stack"><h2>Your data</h2><p class="small soft">The language model, the tutors' own voices and your learning data stay on this PC. The browser's speech recognition sends your voice to Google or Microsoft, and its online voices send them the tutor's words.</p>
+    <div class="stack"><h2>Your data</h2><p class="small soft">The language model, Chinese listening once downloaded, the tutors' own voices and your learning data stay on this PC. Otherwise the browser's speech recognition sends your voice to Google or Microsoft, and its online voices send them the tutor's words.</p>
       <button class="quiet" data-do="backup">Copy a backup</button>
       <form class="stack" data-submit="restore"><label>Restore from a backup<textarea id="backup" name="backup" rows="3" placeholder="Paste the backup text"></textarea></label><button class="quiet">Replace my data with this backup</button></form>
       <button class="danger" data-do="erase">${eraseArmed ? "Press again to erase everything" : "Erase all learning data"}</button></div></div></div></div></div>${languageBar()}`;
@@ -454,7 +462,7 @@ function record(use) {
   const t = talk;
   t.partial = "";
   t.problem = "";
-  voice.listen(current().speech, store.state.pause, {
+  voice.listen(store.state.current, store.state.pause, {
     onListening: () => live(t) && setMood("listening"),
     onPartial: (text) => {
       if (!live(t)) return;
@@ -544,12 +552,12 @@ async function checkSetup() {
   go("setup");
   let state;
   try {
-    ({ state, voices: ownVoices } = await status(store.state.model));
+    ({ state, voices: ownVoices, hearing: ownHearing } = await status(store.state.model));
     for (let tries = 0; state === "stopped" && tries < 20; tries++) {
       setup = { state };
       render();
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      ({ state, voices: ownVoices } = await status(store.state.model));
+      ({ state, voices: ownVoices, hearing: ownHearing } = await status(store.state.model));
     }
   } catch (error) {
     console.error(error);
@@ -558,13 +566,19 @@ async function checkSetup() {
   if (state === "stopped") return showSetup("missing", "Ollama did not start. Open it from the Start menu, then try again.");
   if (state !== "ready") return showSetup(state);
   voice.useOwnVoices(ownVoices === "ready");
+  voice.useOwnHearing(ownHearing === "ready");
   if (ownVoices === "missing" && !skipVoices && !(await voice.hasNaturalVoices())) return showSetup("no-voices");
-  prepareVoice();
+  prepareSpeech();
   go("home");
   warm(store.state.model).then(checkEngine, (error) => toast(error.message));
 }
 
 const prepareVoice = () => voice.prepareVoice(store.state.current, store.state.voices[store.state.current]);
+
+function prepareSpeech() {
+  prepareVoice();
+  voice.prepareListening(store.state.current);
+}
 
 function showSetup(state, error) {
   setup = { state, error };
@@ -601,7 +615,7 @@ const actions = {
     voice.stopSpeaking();
     store.state.current = id;
     store.save();
-    prepareVoice();
+    prepareSpeech();
     review = null;
     eraseArmed = false;
     render();
@@ -663,6 +677,7 @@ const actions = {
       `Model: ${model}, ${!engine?.loaded ? "not loaded" : engine.layers ? `${engine.layers.join("/")} layers on the graphics card` : "loaded, placement unknown"}`,
       `Ollama: ${engine?.version ?? "no answer"}`,
       `Voice: ${voices[id] ?? voice.voiceNames(id)[0] ?? "none"} (${id})`,
+      `Listening: ${voice.lastListening || "not used yet"}`,
       paceText() || "No reply measured yet.",
       `Browser: ${navigator.userAgent}`,
       `Processor threads: ${navigator.hardwareConcurrency}`,
@@ -678,6 +693,7 @@ const actions = {
   checkSetup,
   download: () => showDownload("no-model", (onProgress) => downloadModel(store.state.model, onProgress)),
   downloadVoices: () => showDownload("no-voices", downloadVoices),
+  downloadHearing: () => showDownload("no-hearing", downloadHearing),
   skipVoices: () => {
     skipVoices = true;
     checkSetup();

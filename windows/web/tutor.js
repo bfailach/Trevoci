@@ -234,11 +234,11 @@ export function writeRecap({ id, profile, scene, turns, ...options }) {
 
 /**
  * state: "missing" (Ollama is not installed), "stopped", "no-model" or "ready".
- * voices: "missing", "ready" or "unavailable" (they do not run on this system).
+ * voices, hearing: "missing", "ready" or "unavailable" (they do not run on this system).
  */
 export async function status(model) {
-  const { ollama, voices } = await (await fetch("/status")).json();
-  return { voices, state: ollama === "running" ? await modelState(model) : ollama };
+  const { ollama, ...speech } = await (await fetch("/status")).json();
+  return { ...speech, state: ollama === "running" ? await modelState(model) : ollama };
 }
 
 async function modelState(model) {
@@ -249,6 +249,9 @@ async function modelState(model) {
 export const downloadModel = (model, onProgress) => download("/api/pull", { model }, onProgress);
 
 export const downloadVoices = (onProgress) => download("/voices", {}, onProgress);
+
+/** Downloads the recognizer of Mandarin. */
+export const downloadHearing = (onProgress) => download("/hearing", {}, onProgress);
 
 async function download(path, body, onProgress) {
   const parts = {};

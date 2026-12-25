@@ -78,7 +78,7 @@ assert.equal((await fetch(`${PAGE}/api/chat`, { method: "POST", body: "{}" })).s
 assert.equal((await fetch(`${PAGE}/data`, { method: "PUT", body: "{half", headers: { "x-trevoci": "1" } })).status, 400);
 assert.equal((await fetch(`${PAGE}/api/delete`, { method: "POST", body: "{}", headers: { "x-trevoci": "1" } })).status, 405);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 const problems = [];
 const context = await browser.newContext({ viewport: { width: 1120, height: 740 } });
 await context.addInitScript(() => {
@@ -99,7 +99,7 @@ await context.addInitScript(() => {
 });
 const page = await context.newPage();
 page.on("pageerror", (e) => problems.push(String(e)));
-page.on("console", (m) => m.type() === "error" && !/500|speaking failed/.test(m.text()) && problems.push(m.text()));
+page.on("console", (m) => m.type() === "error" && !/500|speaking failed|listening failed/.test(m.text()) && problems.push(m.text()));
 // Every picture and font must arrive.
 page.on("response", (r) => r.status() === 404 && problems.push(r.url()));
 const shot = (name, p = page) => p.screenshot({ path: `${out}/${name}.png` });
@@ -227,7 +227,8 @@ wav.write("RIFF"); wav.writeUInt32LE(36 + 8000, 4); wav.write("WAVEfmt ", 8); wa
 [1, 1].forEach((v, i) => wav.writeUInt16LE(v, 20 + 2 * i)); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
 wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(8000, 40);
 let voiceFails = false;
-await context.route("**/status", (route) => route.fulfill({ json: { ollama: "running", voices } }));
+let hearing = "missing";
+await context.route("**/status", (route) => route.fulfill({ json: { ollama: "running", voices, hearing } }));
 await context.route("**/voices", (route) => {
   voices = "ready";
   return route.fulfill({ body: '{"digest":"a","total":5e8,"completed":2e8}\n' });
@@ -257,6 +258,40 @@ await page.evaluate(() => recognition.abort());
 voiceFails = true;
 await page.click('[data-do="replay"]');
 await page.waitForFunction(() => spoken.length > 0); // falls back to the browser
+await tap("leave");
+
+// Mandarin is recognized on this PC once that is downloaded, from the microphone's own sound.
+await context.grantPermissions(["microphone"]);
+await context.route("**/hearing", (route) => {
+  hearing = "ready";
+  return route.fulfill({ body: '{"digest":"hearing","total":163000000,"completed":80000000}\n' });
+});
+const heard = [];
+await context.route("**/hear", (route) => {
+  const size = route.request().postDataBuffer()?.length ?? 0;
+  if (size) heard.push(size);
+  if (hearing === "broken") return route.fulfill({ status: 500 });
+  return route.fulfill({ json: { text: size ? "我吃了面条" : "", silence: heard.length < 4 ? 100 : 1600 } });
+});
+await page.reload();
+await page.waitForSelector(".notice");
+await shot("15-chinese-listening");
+await tap("downloadHearing");
+await page.waitForSelector(".languages");
+assert.equal(await page.locator(".notice >> text=Download listening").count(), 0);
+turn = 0;
+await page.click('[data-do="talk"][data-arg="free"]');
+await page.waitForSelector(".tutor .links");
+await page.keyboard.press("Space");
+await page.waitForSelector("#live >> text=我吃了面条");
+await page.waitForSelector("text=面条很好"); // ends by itself after silence
+assert.equal(heard.length, 4);
+assert.ok(heard.every((size, i) => i === 0 || size > heard[i - 1]), "each recording holds all of the answer so far");
+await page.waitForSelector(".tutor .links");
+hearing = "broken";
+await page.keyboard.press("Space");
+await page.waitForSelector("text=Listening on this PC failed");
+hearing = "ready";
 await tap("leave");
 
 const small = await context.newPage();

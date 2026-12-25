@@ -14,8 +14,8 @@ import { cpus } from "node:os";
 const RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/";
 
 const MODELS = [
-  { name: "french", file: "vits-piper-fr_FR-upmc-medium.tar.bz2", size: 80422639, sum: "e9830a331a16f6cc5ef3116a287065e015d3495c3f56b974889a266da7f89a7f" },
-  { name: "kokoro", file: "kokoro-multi-lang-v1_0.tar.bz2", size: 349886476, sum: "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4" },
+  { name: "french", url: RELEASES + "vits-piper-fr_FR-upmc-medium.tar.bz2", size: 80422639, sum: "e9830a331a16f6cc5ef3116a287065e015d3495c3f56b974889a266da7f89a7f" },
+  { name: "kokoro", url: RELEASES + "kokoro-multi-lang-v1_0.tar.bz2", size: 349886476, sum: "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4" },
 ];
 
 const kokoro = (settings) => ({
@@ -33,7 +33,7 @@ const TUTORS = {
 };
 
 let folder;
-let speech; // the speech library, or undefined if it does not load here
+export let speech; // the speech library, or undefined if it does not load here
 
 /** The folder becomes the working folder, because the library cannot open paths with accents in them. */
 export async function prepare(path) {
@@ -47,7 +47,7 @@ export async function prepare(path) {
   }
 }
 
-const installed = ({ name }) => existsSync(join(folder, name));
+export const installed = ({ name }) => existsSync(join(folder, name));
 
 /** "ready", "missing" or "unavailable". */
 export const state = () => (!speech ? "unavailable" : MODELS.every(installed) ? "ready" : "missing");
@@ -58,14 +58,14 @@ export const has = (language) => Object.hasOwn(TUTORS, language) && state() === 
 
 let installing = false;
 
-export async function install(report, signal) {
-  if (installing) return report({ error: "another window is already downloading the voices" });
+export async function install(report, signal, models = MODELS) {
+  if (installing) return report({ error: "another download is still running" });
   installing = true;
   try {
     const progress = (model, completed) => report({ digest: model.name, total: model.size, completed });
-    for (const model of MODELS) progress(model, installed(model) ? model.size : 0);
-    for (const model of MODELS) {
-      if (!installed(model)) await fetchModel(model, RELEASES + model.file, (done) => progress(model, done), signal);
+    for (const model of models) progress(model, installed(model) ? model.size : 0);
+    for (const model of models) {
+      if (!installed(model)) await fetchModel(model, model.url, (done) => progress(model, done), signal);
     }
   } finally {
     installing = false;

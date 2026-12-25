@@ -10,14 +10,16 @@ import http from "node:http";
 import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as hearing from "./hearing.mjs";
 import { placement } from "./placement.mjs";
 import * as voices from "./voices.mjs";
 
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 const PORT = 47813;
 const PAGE = `http://localhost:${PORT}`;
 const OLLAMA = "http://127.0.0.1:11434";
 const MAX_DATA = 20 << 20;
+const MAX_RECORDING = 4 << 20; // two minutes
 // How long the program waits for its first window, and outlives its last one.
 const OPENING = 120_000;
 const LINGERING = 30_000;
@@ -49,7 +51,9 @@ const routes = {
   "GET /api/tags": passToOllama,
   "POST /api/chat": passToOllama,
   "POST /api/pull": passToOllama,
-  "POST /voices": downloadVoices,
+  "POST /voices": (request, response) => downloadSpeech(response, voices, "the voices"),
+  "POST /hearing": (request, response) => downloadSpeech(response, hearing, "Chinese listening"),
+  "POST /hear": hear,
   "POST /speak": speak,
 };
 
@@ -95,17 +99,21 @@ async function sendFile(pathname, response) {
   answer(response, 200, await readFile(path), type);
 }
 
-/** Reads a request's JSON, or resolves undefined if there is too much or it is not valid. */
-async function readJSON(request, limit) {
+/** Reads a request's body, or resolves undefined if there is too much. */
+async function readBody(request, limit) {
   const parts = [];
   let size = 0;
   for await (const part of request) {
     size += part.length;
     if (size <= limit) parts.push(part);
   }
-  if (size > limit) return undefined;
+  return size > limit ? undefined : Buffer.concat(parts);
+}
+
+/** Reads a request's JSON, or resolves undefined if there is too much or it is not valid. */
+async function readJSON(request, limit) {
   try {
-    return JSON.parse(Buffer.concat(parts).toString("utf8"));
+    return JSON.parse((await readBody(request, limit)).toString("utf8"));
   } catch {
     return undefined;
   }
@@ -150,20 +158,20 @@ function holdWindow(_, response) {
   });
 }
 
-// ---- Voices ------------------------------------------------------------------
+// ---- Voices and listening ----------------------------------------------------
 
 /** Reports progress in the same form as Ollama does for its models. */
-async function downloadVoices(_, response) {
+async function downloadSpeech(response, source, what) {
   const stopped = new AbortController();
   response.on("close", () => stopped.abort());
   response.writeHead(200, { "Content-Type": "application/x-ndjson" });
   const report = (line) => response.write(JSON.stringify(line) + "\n");
   try {
-    await voices.install(report, stopped.signal);
+    await source.install(report, stopped.signal);
   } catch (error) {
     if (!stopped.signal.aborted) {
-      console.error("Voices:", error);
-      report({ error: "the voices could not be downloaded. Check the internet connection and the free disk space" });
+      console.error("Download:", error);
+      report({ error: `${what} could not be downloaded. Check the internet connection and the free disk space` });
     }
   }
   response.end();
@@ -177,6 +185,14 @@ async function speak(request, response) {
   const sound = await voices.say(ask.language, String(ask.text ?? "").trim(), Number(ask.speed) || 1, () => response.destroyed);
   if (sound) answer(response, 200, sound, "audio/wav");
   else answer(response, 204);
+}
+
+/** Writes down a recording of Mandarin. An empty one only loads the recognizer. */
+async function hear(request, response) {
+  const recording = await readBody(request, MAX_RECORDING);
+  if (!recording) return answer(response, 413, "too long");
+  if (hearing.state() !== "ready") return answer(response, 404, "not downloaded");
+  json(response, await hearing.hear(recording));
 }
 
 // ---- Ollama --------------------------------------------------------------------
@@ -204,7 +220,7 @@ async function status(_, response) {
     ollama = findOllama() ? "stopped" : "missing";
     if (ollama === "stopped") startOllama();
   }
-  json(response, { ollama, voices: voices.state() });
+  json(response, { ollama, voices: voices.state(), hearing: hearing.state() });
 }
 
 /** What the interface needs to tell whether the model runs on the graphics card. */
@@ -319,7 +335,9 @@ async function alreadyRunning() {
 }
 
 await mkdir(join(roaming, "Trevoci"), { recursive: true });
-await voices.prepare(join(local, "Trevoci", "voices"));
+const speechFolder = join(local, "Trevoci", "voices");
+await voices.prepare(speechFolder);
+await hearing.prepare(speechFolder);
 
 const server = http.createServer((request, response) => {
   handle(request, response).catch((error) => {
