@@ -40,7 +40,7 @@ function go(next) {
 
 // ---- Screens ---------------------------------------------------------------
 
-const amount = (done, total) => (total ? `${(done / 1e9).toFixed(1)} of ${(total / 1e9).toFixed(1)} GB` : "Connecting");
+const amount = (done, total) => (total && done === total ? "Unpacking, which can take two minutes" : total ? `${(done / 1e9).toFixed(1)} of ${(total / 1e9).toFixed(1)} GB` : "Connecting");
 const VOICES_SIZE = "0.5 GB";
 
 function setupScreen() {

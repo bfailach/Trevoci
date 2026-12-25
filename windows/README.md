@@ -10,8 +10,9 @@ artwork, scenes and prompts are original.
 2. Install Ollama from <https://ollama.com/download/windows>. No account is needed.
 3. Install Google Chrome if it is missing. Trevoci opens in Chrome because its speech
    recognition is the most dependable, and falls back to Edge.
-4. Put `Trevoci.exe` in any folder and open it. Windows may warn that the publisher is
-   unknown, because the program is not signed: choose More info, then Run anyway.
+4. Extract the whole zip into a folder, then open `Trevoci.cmd` there. Windows may ask you
+   to confirm, because the file came from the internet. A small text window stays open
+   behind Trevoci while it runs.
 5. Press Download when Trevoci offers the language model (about 8 GB, once), and again for
    the tutors' voices (about 0.5 GB, once).
 6. Allow the microphone when the browser asks.
@@ -27,7 +28,7 @@ program ends half a minute later and frees the graphics card.
   graphics card, or choose the faster model in Settings.
 - **A language stays silent.** In Settings, download the tutors' own voices and choose
   the tutor's own voice for that language. No Windows voice is needed.
-- **Trevoci does not open.** See `%APPDATA%\Trevoci\trevoci.log`.
+- **Trevoci does not open.** The text window says why.
 
 ## What leaves this PC
 
@@ -46,25 +47,32 @@ this PC.
 - Say it again shows which words were recognized. It is not a pronunciation score, and a
   Mandarin tone error can go unnoticed when context gives the word away.
 
-## Build and test
+## How it is put together
 
-`main.go` is the program, `voices.go` and `engine_windows.go` are the tutors' voices, and `web/` the interface it contains: `tutor.js` (prompts and
-model calls), `voice.js` (speech), `store.js` (learning data), `compare.js` (say it again),
-`stage.js` (drawings).
+There is no Trevoci program file. `Trevoci.cmd` starts the official, signed Node.js program
+in `node/`, which runs the readable code in `app/`:
 
-    go build -trimpath -ldflags "-s -w -H windowsgui" -o Trevoci.exe .
-    go test .
+- `main.mjs` is the server that only this PC can reach.
+- `voices.mjs` and `unpack.mjs` download the tutors' voices and speak with them.
+- `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
+  `store.js` (learning data), `compare.js` (say it again), `stage.js` (drawings).
+
+To work on it, with Node.js 22 or later:
+
+    npm ci
+    npm start
     npm test
-    PLAYWRIGHT=/path/to/playwright node test/screens.mjs <program> <output folder>
+    PLAYWRIGHT=/path/to/playwright node test/screens.mjs <output folder>
+    ./package.sh <output folder>
 
-The screen test needs port 11434, so stop Ollama first. After changing `winres/`, run
-`go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64`.
+The screen test needs port 11434, so stop Ollama first.
 
 ## Voices and licenses
 
 The voices are downloaded from the releases of
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0) and are not part of this
-repository. Italian and Mandarin use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)
+repository. The library itself comes from npm, at the version and checksum in
+`package-lock.json`. Italian and Mandarin use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)
 (Apache 2.0). French uses a Piper voice made from the
 [UPMC Pierre](https://github.com/marytts/upmc-pierre-data) recordings (CC BY-SA 4.0). They
 include data from [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3). The fonts are

@@ -1,5 +1,5 @@
 // Drives the real program in a browser, with stand-ins for Ollama and for the
-// browser's speech services. Usage: node test/screens.mjs <program> <output folder>
+// browser's speech services. Usage: node test/screens.mjs <output folder>
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright");
-const [, , program, out] = process.argv;
+const [, , out] = process.argv;
 const PAGE = "http://localhost:47813";
 
 const TURNS = [
@@ -52,7 +52,7 @@ const ollama = createServer(async (request, response) => {
 }).listen(11434, "127.0.0.1");
 
 const home = mkdtempSync(join(tmpdir(), "trevoci-"));
-const app = spawn(program, { env: { ...process.env, XDG_CONFIG_HOME: home, TREVOCI_NO_WINDOW: "1" } });
+const app = spawn(process.execPath, ["main.mjs"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, APPDATA: home, LOCALAPPDATA: home, TREVOCI_NO_WINDOW: "1" } });
 const ended = new Promise((resolve) => app.on("exit", resolve));
 for (let i = 0; i < 50; i++) if (await fetch(`${PAGE}/status`).then(() => true, () => new Promise((r) => setTimeout(r, 100)))) break;
 
@@ -96,6 +96,7 @@ await shot("1-setup");
 await tap("download");
 await page.waitForSelector("text=3.0 of 8.0 GB");
 await shot("2-downloading");
+await tap("skipVoices");
 await page.waitForSelector("text=Ciao!");
 for (const id of ["it", "fr", "zh"]) {
   await page.click(`.languages [data-arg="${id}"]`);
@@ -152,6 +153,7 @@ assert.deepEqual(saved.languages.zh.facts, ["Likes noodles."]);
 assert.equal(saved.languages.zh.sessions.length, 1);
 turn = 0;
 await page.reload();
+await tap("skipVoices");
 await page.click('.languages [data-arg="zh"]');
 await page.click('.scenes [data-arg="order"]');
 await page.waitForSelector(".tutor .links");
