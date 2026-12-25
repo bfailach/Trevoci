@@ -1,4 +1,5 @@
-// Speech in and out, through the browser's own services. No key is needed.
+// Speech in, through the browser's own service, and speech out, through the
+// voices that Trevoci runs on this PC or, failing those, the browser's.
 
 import { LANGUAGES } from "./languages.js";
 
@@ -69,8 +70,15 @@ const normal = (tag) => tag.replace("_", "-").toLowerCase();
 // Edge marks its best voices "Natural"; Chrome's own are named "Google".
 const rank = (v) => (/natural/i.test(v.name) ? 0 : /google/i.test(v.name) ? 1 : 2);
 
-/** The voices for a language, best first. */
-export const voices = (id) =>
+/** The name of the tutors' own voices, which run on this PC. */
+export const OWN = "Trevoci";
+let own = false;
+export const useOwnVoices = (ready) => (own = ready);
+
+/** The names of the voices for a language, best first. */
+export const voiceNames = (id) => [...(own ? [OWN] : []), ...browserVoices(id).map((v) => v.name)];
+
+const browserVoices = (id) =>
   speechSynthesis
     .getVoices()
     .filter((v) => normal(v.lang) === normal(LANGUAGES[id].speech))
@@ -82,16 +90,33 @@ export const onVoices = (update) => speechSynthesis.addEventListener("voiceschan
 let turn = 0;
 let settle = null;
 
-// Chrome cuts off its online voices after about 14 seconds, so speak by sentence.
+// By sentence, because the first can be heard while the next is prepared, and
+// because Chrome cuts off its online voices after about 14 seconds.
 export const sentences = (text) => text.match(/[^.!?。！？…]+[.!?。！？…]*["'”’»]?\s*/g) ?? [text];
 
+// A browser's first list is always empty: asking for it is what loads the voices.
+const LOADING = 3000;
+const loaded = new Promise((resolve) => {
+  if (speechSynthesis.getVoices().length) return resolve();
+  speechSynthesis.addEventListener("voiceschanged", resolve, { once: true });
+  setTimeout(resolve, LOADING);
+});
+
 /** Resolves "done", "stopped", "failed" or "missing" (no voice for the language). */
-export function speak(text, id, { rate, voiceName, onStart = () => {} }) {
+export async function speak(text, id, { rate, voiceName, onStart = () => {} }) {
   stopSpeaking();
-  const available = voices(id);
-  const voice = available.find((v) => v.name === voiceName) ?? available[0];
-  if (!voice) return Promise.resolve("missing");
   const mine = ++turn;
+  if (voiceName && voiceName !== OWN) await loaded;
+  if (turn !== mine) return "stopped";
+  if (own && !browserVoices(id).some((v) => v.name === voiceName)) {
+    const result = await speakHere(text, id, rate, mine, onStart);
+    if (result !== "failed") return result;
+  }
+  await loaded;
+  if (turn !== mine) return "stopped";
+  const available = browserVoices(id);
+  const voice = available.find((v) => v.name === voiceName) ?? available[0];
+  if (!voice) return "missing";
   return new Promise((resolve) => {
     settle = resolve;
     const queue = sentences(text);
@@ -118,6 +143,70 @@ export function speak(text, id, { rate, voiceName, onStart = () => {} }) {
   });
 }
 
+const ask = (body, signal) =>
+  fetch("/speak", { method: "POST", headers: { "content-type": "application/json", "x-trevoci": "1" }, body: JSON.stringify(body), signal });
+
+/** Loads the tutor's voice ahead of the first sentence. */
+export function prepareVoice(id) {
+  if (own) ask({ language: id, text: "" }).catch((error) => console.warn(error));
+}
+
+/** Joins a very short sentence, such as a greeting, to the next: alone it sounds clipped. */
+export function phrases(text) {
+  const parts = [];
+  let short = "";
+  for (const sentence of sentences(text)) {
+    short += sentence;
+    if (short.trim().length < (/\p{Script=Han}/u.test(short) ? 5 : 10)) continue;
+    parts.push(short);
+    short = "";
+  }
+  if (short.trim()) parts.length ? (parts[parts.length - 1] += short) : parts.push(short);
+  return parts;
+}
+
+let player = null;
+let making = null;
+
+async function speakHere(text, id, rate, mine, onStart) {
+  const { signal } = (making = new AbortController());
+  const make = async (part) => {
+    const response = await ask({ language: id, text: part, speed: rate }, signal);
+    if (!response.ok) throw new Error(`speaking failed: ${response.status}`);
+    return response.blob();
+  };
+  const parts = phrases(text);
+  try {
+    let next = make(parts[0]);
+    for (let i = 0; i < parts.length; i++) {
+      const sound = await next;
+      if (turn !== mine) return "stopped";
+      if (i + 1 < parts.length) {
+        next = make(parts[i + 1]);
+        next.catch(() => {}); // reported when it is awaited
+      }
+      await play(sound, () => i === 0 && turn === mine && onStart());
+      if (turn !== mine) return "stopped";
+    }
+    return "done";
+  } catch (error) {
+    if (turn !== mine) return "stopped";
+    console.warn(error);
+    return "failed";
+  }
+}
+
+function play(sound, onPlaying) {
+  const url = URL.createObjectURL(sound);
+  return new Promise((resolve, reject) => {
+    player = new Audio(url);
+    player.onplaying = onPlaying;
+    player.onended = player.onpause = resolve;
+    player.onerror = () => reject(new Error("the sound could not be played"));
+    player.play().catch(reject);
+  }).finally(() => URL.revokeObjectURL(url));
+}
+
 function finish(result) {
   const resolve = settle;
   settle = null;
@@ -126,6 +215,8 @@ function finish(result) {
 
 export function stopSpeaking() {
   turn++;
+  making?.abort();
+  player?.pause();
   speechSynthesis.cancel();
   finish("stopped");
 }

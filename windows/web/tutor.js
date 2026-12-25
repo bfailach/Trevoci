@@ -119,7 +119,7 @@ async function* lines(path, body, signal) {
     for (const part of parts) {
       if (!part.trim()) continue;
       const line = JSON.parse(part);
-      if (line.error) throw new TutorError(`The model stopped: ${line.error}`);
+      if (line.error) throw new TutorError(`It stopped: ${line.error}.`);
       yield line;
     }
     if (done) return;
@@ -201,17 +201,27 @@ export function writeRecap({ id, profile, scene, turns, ...options }) {
 
 // ---- Setup -------------------------------------------------------------------
 
-/** "missing" (not installed), "stopped", "no-model" or "ready". */
+/**
+ * state: "missing" (Ollama is not installed), "stopped", "no-model" or "ready".
+ * voices: "missing", "ready" or "unavailable" (they do not run on this system).
+ */
 export async function status(model) {
-  const { ollama } = await (await fetch("/status")).json();
-  if (ollama !== "running") return ollama;
+  const { ollama, voices } = await (await fetch("/status")).json();
+  return { voices, state: ollama === "running" ? await modelState(model) : ollama };
+}
+
+async function modelState(model) {
   const { models } = await (await fetch("/api/tags")).json();
   return models.some((m) => m.name === model) ? "ready" : "no-model";
 }
 
-export async function download(model, onProgress) {
+export const downloadModel = (model, onProgress) => download("/api/pull", { model }, onProgress);
+
+export const downloadVoices = (onProgress) => download("/voices", {}, onProgress);
+
+async function download(path, body, onProgress) {
   const parts = {};
-  for await (const line of lines("/api/pull", { model })) {
+  for await (const line of lines(path, body)) {
     if (line.total) parts[line.digest] = [line.completed ?? 0, line.total];
     const all = Object.values(parts);
     onProgress(all.reduce((n, p) => n + p[0], 0), all.reduce((n, p) => n + p[1], 0));

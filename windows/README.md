@@ -1,7 +1,8 @@
 # Trevoci for Windows
 
-A personal spoken tutor for Italian, French and Mandarin. The language model runs on this
-PC, so there is no account, key or fee. The tutors, artwork, scenes and prompts are original.
+A personal spoken tutor for Italian, French and Mandarin. The language model
+and the tutors' voices run on this PC, so there is no account, key or fee. The tutors,
+artwork, scenes and prompts are original.
 
 ## Set up
 
@@ -11,7 +12,8 @@ PC, so there is no account, key or fee. The tutors, artwork, scenes and prompts 
    recognition is the most dependable, and falls back to Edge.
 4. Put `Trevoci.exe` in any folder and open it. Windows may warn that the publisher is
    unknown, because the program is not signed: choose More info, then Run anyway.
-5. Press Download when Trevoci offers the language model (about 8 GB, once).
+5. Press Download when Trevoci offers the language model (about 8 GB, once), and again for
+   the tutors' voices (about 0.5 GB, once).
 6. Allow the microphone when the browser asks.
 
 Press the space bar or the microphone button to speak. Close the window to finish: the
@@ -23,15 +25,16 @@ program ends half a minute later and frees the graphics card.
   a terminal. The PROCESSOR column should say 100% GPU. If it says CPU, update the AMD
   driver and restart Ollama. Otherwise close games and other programs that use the
   graphics card, or choose the faster model in Settings.
-- **A language stays silent.** Chrome's own voices need the internet. For an offline voice,
-  add the language in Windows Settings, Time & language, Speech.
+- **A language stays silent.** In Settings, download the tutors' own voices and choose
+  the tutor's own voice for that language. No Windows voice is needed.
 - **Trevoci does not open.** See `%APPDATA%\Trevoci\trevoci.log`.
 
 ## What leaves this PC
 
 The conversation with the language model does not. Speech does: Chrome sends the microphone
-audio to Google to recognize it, and may send the tutor's sentences there to be spoken. In
-Edge, Microsoft takes that place. Typing instead of speaking keeps your side on the PC.
+audio to Google to recognize it. In Edge, Microsoft takes that place. Typing instead of
+speaking keeps your side on the PC. The tutors' own voices send nothing, but a browser voice
+chosen in Settings may send the tutor's sentences to be spoken.
 
 Learning data is in `%APPDATA%\Trevoci\data.json`. Trevoci accepts connections only from
 this PC.
@@ -45,13 +48,24 @@ this PC.
 
 ## Build and test
 
-`main.go` is the program, and `web/` the interface it contains: `tutor.js` (prompts and
+`main.go` is the program, `voices.go` and `engine_windows.go` are the tutors' voices, and `web/` the interface it contains: `tutor.js` (prompts and
 model calls), `voice.js` (speech), `store.js` (learning data), `compare.js` (say it again),
 `stage.js` (drawings).
 
     go build -trimpath -ldflags "-s -w -H windowsgui" -o Trevoci.exe .
+    go test .
     npm test
     PLAYWRIGHT=/path/to/playwright node test/screens.mjs <program> <output folder>
 
 The screen test needs port 11434, so stop Ollama first. After changing `winres/`, run
 `go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64`.
+
+## Voices and licenses
+
+The voices are downloaded from the releases of
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0) and are not part of this
+repository. Italian and Mandarin use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)
+(Apache 2.0). French uses a Piper voice made from the
+[UPMC Pierre](https://github.com/marytts/upmc-pierre-data) recordings (CC BY-SA 4.0). They
+include data from [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3). The fonts are
+under the Open Font License, beside them in `web/fonts/`.

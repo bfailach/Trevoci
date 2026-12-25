@@ -86,7 +86,7 @@ await context.addInitScript(() => {
 });
 const page = await context.newPage();
 page.on("pageerror", (e) => problems.push(String(e)));
-page.on("console", (m) => m.type() === "error" && !m.text().includes("500") && problems.push(m.text()));
+page.on("console", (m) => m.type() === "error" && !/500|speaking failed/.test(m.text()) && problems.push(m.text()));
 const shot = (name, p = page) => p.screenshot({ path: `${out}/${name}.png` });
 const tap = (name) => page.click(`[data-do="${name}"]`);
 
@@ -161,6 +161,46 @@ assert.match(chats.at(-1).messages[0].content, /Likes noodles/);
 const at = chats.findIndex((r) => r.format.properties.better);
 assert.deepEqual(chats[at].messages.slice(0, -1), chats[at - 1].messages.slice(0, -1));
 assert.ok(requests.every((r) => r.origin === undefined));
+
+// The tutors' own voices: offered when missing, then used instead of the browser's.
+let voices = "missing";
+const asked = [];
+const wav = Buffer.alloc(44 + 8000);
+wav.write("RIFF"); wav.writeUInt32LE(36 + 8000, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+[1, 1].forEach((v, i) => wav.writeUInt16LE(v, 20 + 2 * i)); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
+wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(8000, 40);
+let voiceFails = false;
+await context.route("**/status", (route) => route.fulfill({ json: { ollama: "running", voices } }));
+await context.route("**/voices", (route) => {
+  voices = "ready";
+  return route.fulfill({ body: '{"digest":"a","total":5e8,"completed":2e8}\n' });
+});
+await context.route("**/speak", (route) => {
+  const ask = route.request().postDataJSON();
+  asked.push(ask);
+  if (voiceFails) return route.fulfill({ status: 500 });
+  return ask.text ? route.fulfill({ body: wav, contentType: "audio/wav" }) : route.fulfill({ status: 204 });
+});
+turn = 0;
+await page.reload();
+await page.waitForSelector("text=Download the tutors' voices");
+await shot("12-voices");
+await tap("downloadVoices");
+await page.click('.languages [data-arg="zh"]');
+await page.click('.scenes [data-arg="free"]');
+await page.waitForSelector("#stage.talking");
+await page.waitForSelector("#stage.idle");
+assert.deepEqual(asked.filter((a) => a.text).map((a) => a.text), ["你好！我刚下班，饿死了。", "你今天吃了什么？"]);
+assert.deepEqual(await page.evaluate(() => spoken), []);
+await page.click('[data-do="replay"]');
+await page.waitForSelector("#stage.talking");
+await page.keyboard.press("Space");
+await page.waitForSelector("#stage.listening");
+await page.evaluate(() => recognition.abort());
+voiceFails = true;
+await page.click('[data-do="replay"]');
+await page.waitForFunction(() => spoken.length > 0); // falls back to the browser
+await tap("leave");
 
 const small = await context.newPage();
 await small.setViewportSize({ width: 420, height: 700 });

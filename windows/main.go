@@ -1,6 +1,7 @@
 // Trevoci for Windows. One small program that serves the interface to a browser
-// window on this PC, keeps the learning data in a file, and passes requests to
-// the language model in Ollama. Nothing here listens beyond this PC.
+// window on this PC, keeps the learning data in a file, passes requests to the
+// language model in Ollama, and speaks for the tutors. Nothing here listens
+// beyond this PC.
 package main
 
 import (
@@ -49,6 +50,9 @@ type app struct {
 
 	starting sync.Mutex
 	ollama   *exec.Cmd // set when this program started Ollama itself
+
+	downloads downloads
+	speaker   speaker
 }
 
 func main() {
@@ -58,6 +62,10 @@ func main() {
 	}
 	if file, err := os.Create(filepath.Join(dir, "trevoci.log")); err == nil {
 		log.SetOutput(file)
+	}
+
+	if err := setVoicesDir(); err != nil {
+		fail("Trevoci could not create its voices folder.", err)
 	}
 
 	listener, err := net.Listen("tcp", address)
@@ -122,6 +130,8 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("PUT /data", a.writeData)
 	mux.HandleFunc("GET /status", a.status)
 	mux.HandleFunc("GET /window", a.window)
+	mux.HandleFunc("POST /voices", a.downloads.serve)
+	mux.HandleFunc("POST /speak", a.speaker.serve)
 
 	proxy := &httputil.ReverseProxy{
 		FlushInterval: -1,
@@ -159,7 +169,7 @@ func guard(next http.Handler) http.Handler {
 		h.Set("X-Trevoci", "1")
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; media-src blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})
@@ -237,7 +247,7 @@ func (a *app) status(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"ollama": state})
+	json.NewEncoder(w).Encode(map[string]string{"ollama": state, "voices": voicesState()})
 }
 
 func ollamaAnswers() bool {

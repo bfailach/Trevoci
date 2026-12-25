@@ -1,6 +1,6 @@
 import { LANGUAGES, LEVELS, SCENES } from "./languages.js";
 import * as store from "./store.js";
-import { MODELS, OPENING, TutorError, check, download, partialField, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
+import { MODELS, OPENING, TutorError, check, downloadModel, downloadVoices, partialField, status, systemPrompt, tutorTurn, warm, writeRecap } from "./tutor.js";
 import { compare } from "./compare.js";
 import * as voice from "./voice.js";
 import { stage } from "./stage.js";
@@ -14,6 +14,8 @@ const MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
 
 let view = "setup";
 let setup = { state: "checking" };
+let ownVoices = "unavailable"; // the tutors' own: "ready", "missing" or "unavailable"
+let skipVoices = false;
 let talk = null; // the conversation in progress
 let recap = null; // { busy, error, result } for the conversation just finished
 let review = null; // { shown } while going through cards
@@ -39,6 +41,7 @@ function go(next) {
 // ---- Screens ---------------------------------------------------------------
 
 const amount = (done, total) => (total ? `${(done / 1e9).toFixed(1)} of ${(total / 1e9).toFixed(1)} GB` : "Connecting");
+const VOICES_SIZE = "0.5 GB";
 
 function setupScreen() {
   const m = MODELS[store.state.model];
@@ -51,9 +54,12 @@ function setupScreen() {
       <button class="primary" data-do="checkSetup">I have installed it</button>`,
     "no-model": `<h1>Download the language model</h1><p>${m.name}, about ${m.size}. This happens once.</p>
       <button class="primary" data-do="download">Download ${m.name}</button>`,
-    downloading: `<h1>Downloading</h1><progress id="progress" max="100" value="${total ? (done / total) * 100 : 0}"></progress><p class="soft" id="amount">${amount(done, total)}</p><p>Keep this window open. If it stops, start again and it carries on from where it was.</p>`,
+    "no-voices": `<h1>Download the tutors' voices</h1><p>Nerina, Bastien and Lin Yue speak with voices that run on this PC, about ${VOICES_SIZE}. This happens once, and nothing needs to be installed in Windows.</p>
+      <button class="primary" data-do="downloadVoices">Download the voices</button>
+      <button class="quiet" data-do="skipVoices">Use the browser's voices for now</button>`,
+    downloading: `<h1>Downloading</h1><progress id="progress" max="100" value="${total ? (done / total) * 100 : 0}"></progress><p class="soft" id="amount">${amount(done, total)}</p><p>Keep this window open. If it stops, start it again.</p>`,
   }[state];
-  return `<div class="page">${stage("it", "Nerina", state === "missing" || state === "no-model" ? "idle" : "thinking")}<div class="body">${error ? `<p class="problem">${esc(error)}</p>` : ""}${inside}</div></div>`;
+  return `<div class="page">${stage("it", "Nerina", ["missing", "no-model", "no-voices"].includes(state) ? "idle" : "thinking")}<div class="body">${error ? `<p class="problem">${esc(error)}</p>` : ""}${inside}</div></div>`;
 }
 
 const nav = () => `<nav class="tabs">${[
@@ -179,17 +185,18 @@ function settingsScreen() {
     <label class="check"><input id="handsFree" type="checkbox" data-change="handsFree" ${s.handsFree ? "checked" : ""}>Hands-free: listen as soon as the tutor stops</label>
     <label>${current().name} voice<select id="voice" data-change="voice">${voiceOptions()}</select></label>
     <button class="quiet" data-do="tryVoice">Hear this voice</button>
+    ${ownVoices === "missing" ? `<button class="quiet" data-do="downloadVoices">Download the tutors' own voices, ${VOICES_SIZE}</button>` : ""}
     <label>Language model<select id="model" data-change="model">${Object.entries(MODELS).map(([id, m]) => `<option value="${id}" ${id === s.model ? "selected" : ""}>${m.name} · ${m.note}</option>`).join("")}</select></label>
-    <div class="stack"><h2>Your data</h2><p class="small soft">The language model and your learning data stay on this PC. The browser's speech recognition and online voices may send your voice, or the tutor's words, to Google or Microsoft.</p>
+    <div class="stack"><h2>Your data</h2><p class="small soft">The language model, the tutors' own voices and your learning data stay on this PC. The browser's speech recognition sends your voice to Google or Microsoft, and its online voices send them the tutor's words.</p>
       <button class="quiet" data-do="backup">Copy a backup</button>
       <form class="stack" data-submit="restore"><label>Restore from a backup<textarea id="backup" name="backup" rows="3" placeholder="Paste the backup text"></textarea></label><button class="quiet">Replace my data with this backup</button></form>
       <button class="danger" data-do="erase">${eraseArmed ? "Press again to erase everything" : "Erase all learning data"}</button></div></div></div>${nav()}`;
 }
 
 const voiceOptions = () => {
-  const all = voice.voices(store.state.current);
+  const all = voice.voiceNames(store.state.current);
   if (!all.length) return `<option>None installed</option>`;
-  return all.map((v) => `<option value="${esc(v.name)}" ${v.name === store.state.voices[store.state.current] ? "selected" : ""}>${esc(v.name)}</option>`).join("");
+  return all.map((name) => `<option value="${esc(name)}" ${name === store.state.voices[store.state.current] ? "selected" : ""}>${name === voice.OWN ? `${current().tutor}'s own voice` : esc(name)}</option>`).join("");
 };
 
 let eraseArmed = false;
@@ -250,7 +257,7 @@ function setMood(mood) {
 /** True while `t` is still the conversation on screen. */
 const live = (t) => talk === t;
 
-const noVoice = () => toast(`This browser has no ${current().name} voice. Add one in Windows Settings, Time and language, Speech.`);
+const noVoice = () => toast(`${current().tutor} has no voice yet. Download it in Settings.`);
 
 async function say(text, rate = store.state.rate) {
   const t = talk;
@@ -429,12 +436,12 @@ async function checkSetup() {
   go("setup");
   let state;
   try {
-    state = await status(store.state.model);
+    ({ state, voices: ownVoices } = await status(store.state.model));
     for (let tries = 0; state === "stopped" && tries < 20; tries++) {
       setup = { state };
       render();
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      state = await status(store.state.model);
+      ({ state, voices: ownVoices } = await status(store.state.model));
     }
   } catch (error) {
     console.error(error);
@@ -442,6 +449,9 @@ async function checkSetup() {
   }
   if (state === "stopped") return showSetup("missing", "Ollama did not start. Open it from the Start menu, then try again.");
   if (state !== "ready") return showSetup(state);
+  if (ownVoices === "missing" && !skipVoices) return showSetup("no-voices");
+  voice.useOwnVoices(ownVoices === "ready");
+  voice.prepareVoice(store.state.current);
   go("home");
   warm(store.state.model).catch((error) => toast(error.message));
 }
@@ -451,16 +461,18 @@ function showSetup(state, error) {
   render();
 }
 
-async function downloadModel() {
-  showSetup("downloading");
+/** Shows a download's progress, and returns to `state` if it fails. */
+async function showDownload(state, download) {
+  setup = { state: "downloading" };
+  go("setup");
   try {
-    await download(store.state.model, (done, total) => {
+    await download((done, total) => {
       if (!total) return;
       $("#progress").value = (done / total) * 100;
       $("#amount").textContent = amount(done, total);
     });
   } catch (error) {
-    return showSetup("no-model", error.message);
+    return showSetup(state, error.message);
   }
   checkSetup();
 }
@@ -533,7 +545,12 @@ const actions = {
     toast("Backup copied. Paste it into a file and keep it somewhere safe.");
   },
   checkSetup,
-  download: downloadModel,
+  download: () => showDownload("no-model", (onProgress) => downloadModel(store.state.model, onProgress)),
+  downloadVoices: () => showDownload("no-voices", downloadVoices),
+  skipVoices: () => {
+    skipVoices = true;
+    checkSetup();
+  },
   erase: () => {
     if (!eraseArmed) {
       eraseArmed = true;
