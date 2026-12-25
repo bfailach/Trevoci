@@ -7,6 +7,7 @@ import { FEELINGS, mark, stage } from "../web/stage.js";
 import { SCENES } from "../web/languages.js";
 import { ingredients, whoReturns } from "../web/encounters.js";
 import { addExercises, isOver, isPassed, newDrill, nextExercise, setVerdict } from "../web/drill.js";
+import { wav } from "../voices.mjs";
 import { placement } from "../placement.mjs";
 
 // voice.js asks the browser for its voices as soon as it is loaded.
@@ -175,6 +176,25 @@ test("a damaged backup changes nothing", () => {
 test("natural voices come first, then the tutor's own", () => {
   voice.useOwnVoices(true);
   assert.deepEqual(voice.voiceNames("it").map((name) => name.split(" ")[1] ?? name), ["Isabella", "Elsa", voice.OWN, "italiano"]);
+});
+
+test("sentences that are known are spoken together, up to a length that every voice manages", () => {
+  assert.equal(voice.together(["Ciao! Come stai? ", "Io bene. ", "E tu?"], 0), 3);
+  assert.equal(voice.together(["a".repeat(100), "b".repeat(70), "c".repeat(70)], 0), 2);
+  assert.equal(voice.together(["a".repeat(500), "b"], 0), 1);
+  assert.equal(voice.together(["你".repeat(40), "好".repeat(30)], 0), 1);
+});
+
+test("the mouth follows the loudness of the voice", () => {
+  const rate = 16000;
+  const file = wav(Float32Array.from({ length: rate }, (_, i) => (i < rate / 2 ? 0 : 0.5 * Math.sin(i))), rate);
+  const player = { currentTime: 0.2 };
+  const open = voice.loudness(new Uint8Array(file).buffer, player);
+  assert.equal(open(), 0);
+  player.currentTime = 0.7;
+  assert.ok(open() > 0.9);
+  player.currentTime = 5;
+  assert.equal(open(), 0);
 });
 
 test("a reply is cut into the same phrases however it arrives", () => {

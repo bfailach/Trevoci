@@ -52,6 +52,7 @@ textarea{resize:vertical}
 .orb>*,.orb svg{position:absolute;inset:0;width:100%;height:100%}
 .orb canvas{inset:-8%;width:116%;height:116%}
 .orb.live img{visibility:hidden}
+.face{will-change:transform}
 .orb svg{fill:#f4f9ff;opacity:0;transition:fill .4s}
 /* What the tutor feels tints the pixels and moves the orb a little. Listening looks the same in every feeling. */
 .proud .orb svg{fill:#ffdc8a}
@@ -81,6 +82,14 @@ textarea{resize:vertical}
 @keyframes half{0%{opacity:1}20%{opacity:0}40%{opacity:1}60%{opacity:0}80%,100%{opacity:1}}
 @keyframes full{0%{opacity:0}20%{opacity:1}40%,100%{opacity:0}}
 @keyframes round{0%{opacity:0}60%{opacity:1}80%,100%{opacity:0}}
+/* While the glass is alive, glass.js decides when the eyes blink and how far the mouth opens. */
+.stage .orb.live{animation:none}
+.orb.live .eyes,.orb.live .mouth{animation:none}
+.stage .orb.live .shut{opacity:0}
+.talking .orb.live .mouth{opacity:0}
+.talking .orb.live [data-mouth=closed] .closed,.talking .orb.live [data-mouth=slight] .slight,.talking .orb.live [data-mouth=half] .half,.talking .orb.live [data-mouth=full] .full,.talking .orb.live [data-mouth=round] .round{opacity:1}
+.stage .orb.live [data-blink=yes] .eyes{opacity:0}
+.stage .orb.live [data-blink=yes] .shut{opacity:1}
 
 .home{flex:1;min-height:0;display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,1.35fr) minmax(260px,1fr);grid-template-rows:minmax(0,1fr);gap:16px;padding:0 32px;align-items:center}
 .home>*{max-height:100%;overflow-y:auto}

@@ -1,7 +1,9 @@
 // The living glass: draws the light that moves inside the orb and the outline that
-// changes with the tutor's mood. It is one small shader at 30 pictures a second, so that
-// the graphics card stays free for the language model. The still picture in stage.js
+// changes with the tutor's mood. It is one small shader, so that the graphics
+// card stays free for the language model. The still picture in stage.js
 // remains where the shader cannot run.
+
+import { openness } from "./voice.js";
 
 const SHADER = `
 precision highp float;
@@ -70,24 +72,24 @@ const POSES = {
   surprised: { stretch: 1.06, two: 0.002, three: 0.002, level: -0.03, light: 1.15, speed: 1.3 },
   curious: { lean: 0.07, stretch: 1.03, speed: 0.9 },
   sad: { sag: 0.1, stretch: 0.95, level: -0.09, light: 0.75, speed: 0.3, wave: 0.05, bob: 0.004 },
-  worried: { sag: 0.04, level: -0.05, light: 0.9, speed: 1.3, shake: 0.006 },
-  annoyed: { stretch: 0.96, seven: 0.009, level: 0.05, speed: 2.1, wave: 0.12, shake: 0.003 },
+  worried: { sag: 0.04, level: -0.05, light: 0.9, speed: 1.3, shake: 0.004 },
+  annoyed: { stretch: 0.96, seven: 0.009, level: 0.05, speed: 2.1, wave: 0.12, shake: 0.002 },
   confused: { lean: -0.06, three: 0.03, sway: 0.4, speed: 0.8 },
   proud: { stretch: 1.04, sag: -0.07, level: 0.07, light: 1.12, speed: 1.1 },
   touched: { sag: -0.05, two: 0.016, level: 0.08, light: 1.1, bob: 0.018, beat: 1.2 },
   wink: { lean: 0.05, level: 0.03, light: 1.05 },
-  broken: { seven: 0.008, three: 0.024, level: -0.1, light: 0.55, speed: 0.4, shake: 0.004 },
+  broken: { seven: 0.008, three: 0.024, level: -0.1, light: 0.55, speed: 0.4, shake: 0.003 },
 };
 const MOODS = {
   listening: { ...REST, stretch: 1.035, level: 0.05, wave: 0.11, speed: 1.1, bob: 0.014, beat: 0.7 },
-  thinking: { ...REST, two: 0.018, three: 0.024, wave: 0.15, speed: 2.4, sway: 0.7 },
-  talking: { bob: 0.022, beat: 1.4, wave: 0.12, speed: 1.4 },
+  thinking: { ...REST, two: 0.018, three: 0.024, wave: 0.13, speed: 1.8, sway: 0.5 },
+  talking: { bob: 0.008, beat: 0.5, wave: 0.1, speed: 1.1 },
 };
 
 const pose = (mood, face) => ({ ...REST, ...POSES[face], ...MOODS[mood] });
 
-const FRAME = 1000 / 30;
-const MOST = 720; // pixels across, which the browser enlarges when the orb is bigger
+const SOONEST = 11.5; // milliseconds between two pictures: all of a 60 or 75 Hz screen, every second one of a faster screen
+const MOST = 640; // pixels across, which the browser enlarges when the orb is bigger
 
 let glass = null; // { canvas, gl, uniforms }, made once and moved from screen to screen
 let broken = false; // no shader on this PC, or the graphics driver took it away
@@ -97,6 +99,13 @@ let last = 0;
 let time = 0;
 let flow = 0;
 let phase = 0;
+// Rhythms are added up from picture to picture. Computed from the time, they would leap whenever their speed changes.
+let beat = 0;
+let mouth = { shape: "closed", since: 0 };
+let open = 0; // the mouth, smoothed, for the movement of the orb
+let blink = { from: 2, until: 2.1 };
+let gaze = { x: 0, y: 0, atX: 0, atY: 0, next: 1 };
+let seen = ""; // the face that was last on screen
 const now = { ...REST };
 const pace = Object.fromEntries(Object.keys(REST).map((key) => [key, 0]));
 
@@ -132,13 +141,54 @@ function move(seconds) {
   const [, mood, face] = box.className.split(" ");
   const aim = pose(mood, face);
   for (const key of Object.keys(REST)) {
-    pace[key] += ((aim[key] - now[key]) * 70 - pace[key] * 8) * seconds;
+    pace[key] += ((aim[key] - now[key]) * 60 - pace[key] * 11) * seconds;
     now[key] += pace[key] * seconds;
   }
   time += seconds;
+  beat += now.beat * 2 * Math.PI * seconds;
   flow += now.speed * seconds;
   phase += now.speed * 0.9 * seconds;
+  look(mood, face, seconds);
 }
+
+// How far the mouth is open in each shape.
+const SHAPES = { closed: [0, 0.14], slight: [0.14, 0.42], half: [0.42, 0.74], full: [0.6, 1], round: [0.42, 1] };
+const EYES_CLOSED = ["happy", "amused", "wink"];
+
+/** Blinks, glances and moves the mouth, at the uneven pace of somebody alive. */
+function look(mood, face, seconds) {
+  // A change of expression happens behind a blink.
+  const showing = mood === "listening" || mood === "thinking" ? mood : face;
+  if (showing !== seen) {
+    if (seen) blink = { from: time, until: time + 0.09 };
+    seen = showing;
+  }
+  if (time > blink.until) blink = { from: time + 1.8 + 4.2 * Math.random(), until: 0 };
+  if (!blink.until || blink.until < blink.from) blink.until = blink.from + 0.11;
+  const shut = time >= blink.from && !EYES_CLOSED.includes(showing);
+
+  if (time > gaze.next) {
+    const steady = mood === "listening" || Math.random() < 0.45;
+    Object.assign(gaze, { atX: steady ? 0 : 5 * Math.random() - 2.5, atY: steady ? 0 : 3 * Math.random() - 1.5, next: time + 1.2 + 3 * Math.random() });
+  }
+  const follow = 1 - Math.exp(-9 * seconds);
+  gaze.x += (gaze.atX - gaze.x) * follow;
+  gaze.y += (gaze.atY - gaze.y) * follow;
+
+  open += ((mood === "talking" ? openness() : 0) - open) * (1 - Math.exp(-20 * seconds));
+  // A shape gives way only when the mouth has clearly left it. Anything shorter is a flicker.
+  const [least, most] = SHAPES[mouth.shape];
+  if ((open < least - 0.05 || open > most + 0.05) && time - mouth.since > 0.1) {
+    const shape = open < 0.14 ? "closed" : open < 0.42 ? "slight" : Math.random() < 0.25 ? "round" : open < 0.74 ? "half" : "full";
+    mouth = { shape, since: time };
+  }
+  const { dataset } = pixels();
+  if (dataset.mouth !== mouth.shape) dataset.mouth = mouth.shape;
+  const lids = shut ? "yes" : "no";
+  if (dataset.blink !== lids) dataset.blink = lids;
+}
+
+const pixels = () => box.querySelector(".face");
 
 function draw() {
   const { canvas, gl, uniforms } = glass;
@@ -148,15 +198,14 @@ function draw() {
     gl.viewport(0, 0, size, size);
   }
   // Two rhythms together, so that the bounce does not look like clockwork.
-  const beat = time * now.beat * 2 * Math.PI;
-  const bounce = now.bob * (0.7 * Math.sin(beat) + 0.3 * Math.sin(beat * 1.7 + 1));
-  const shiver = now.shake * Math.sin(time * 47);
+  const bounce = now.bob * (0.7 * Math.sin(beat) + 0.3 * Math.sin(beat * 1.7 + 1)) + 0.028 * open;
+  const shiver = now.shake * (0.6 * Math.sin(time * 23) + 0.4 * Math.sin(time * 34.7));
   const shape = { stretch: now.stretch + bounce, lean: now.lean + shiver, tilt: now.sway * Math.sin(time * 0.8) - now.lean * 2, level: now.level + bounce * 1.5 };
   for (const [name, place] of Object.entries(uniforms)) gl.uniform1f(place, { ...now, size, flow, phase, ...shape }[name]);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   // The face lies on the glass, so it goes along with it.
-  const drift = 0.5 * Math.sin(time * 0.6) + shape.lean * 12 + shiver * 60;
-  box.querySelector(".face").style.transform = `translate(${drift.toFixed(2)}%, ${(-(shape.stretch - 1) * 18 + now.sag * 14).toFixed(2)}%) scale(${(1 / shape.stretch).toFixed(4)}, ${shape.stretch.toFixed(4)})`;
+  const drift = gaze.x + 0.5 * Math.sin(time * 0.6) + shape.lean * 12 + shiver * 60;
+  pixels().style.transform = `translate(${drift.toFixed(2)}%, ${(gaze.y - (shape.stretch - 1) * 18 + now.sag * 14).toFixed(2)}%) scale(${(1 / shape.stretch).toFixed(4)}, ${shape.stretch.toFixed(4)})`;
 }
 
 function frame(at) {
@@ -165,7 +214,7 @@ function frame(at) {
     return;
   }
   requestAnimationFrame(frame);
-  if (at - last < FRAME - 4) return;
+  if (at - last < SOONEST) return;
   const seconds = Math.min(0.05, (at - last) / 1000);
   last = at;
   move(seconds);
@@ -205,10 +254,10 @@ export function enliven(stage, wanted) {
 /** Gives the orb a push: it jumps when something is right, and shivers when it is not. */
 export function nudge(kind) {
   if (kind === "wrong") {
-    pace.lean += 0.9;
-    pace.level -= 0.6;
+    pace.lean += 1.1;
+    pace.level -= 0.7;
   } else {
-    pace.stretch += kind === "done" ? 1.1 : 0.7;
-    pace.level += kind === "done" ? 1.6 : 0.9;
+    pace.stretch += kind === "done" ? 1.3 : 0.8;
+    pace.level += kind === "done" ? 1.8 : 1.1;
   }
 }

@@ -185,6 +185,68 @@ export function phrases(text, complete = true) {
   return parts;
 }
 
+// How long a browser voice's utterance may be, in letters. Longer ones are cut off by some voices.
+const LONGEST = 180;
+
+/** How many parts from `from` on fit into one utterance. Spoken together they have no gaps between them. */
+export function together(parts, from) {
+  const weight = (text) => text.length * (/\p{Script=Han}/u.test(text) ? 3 : 1);
+  let count = 1;
+  for (let size = weight(parts[from]); from + count < parts.length; count++) {
+    size += weight(parts[from + count]);
+    if (size > LONGEST) break;
+  }
+  return count;
+}
+
+// ---- The mouth ---------------------------------------------------------------
+
+let shape = null; // tells how far the mouth is open while a voice sounds
+
+/** How far the tutor's mouth is open now, from 0 to 1. */
+export const openness = () => (shape ? Math.min(1, Math.max(0, shape())) : 0);
+
+/** Follows the loudness of a WAV file that `player` plays. */
+export function loudness(file, player) {
+  const FRAME = 0.02;
+  const view = new DataView(file);
+  const rate = view.getUint32(24, true);
+  const step = Math.round(rate * FRAME);
+  const loud = [];
+  for (let at = 44; at + 2 * step <= view.byteLength; at += 2 * step) {
+    let sum = 0;
+    for (let i = 0; i < step; i++) sum += view.getInt16(at + 2 * i, true) ** 2;
+    loud.push(Math.sqrt(sum / step));
+  }
+  const full = [...loud].sort((a, b) => a - b)[Math.floor(loud.length * 0.95)] || 1;
+  return () => (loud[Math.floor(player.currentTime / FRAME)] ?? 0) / full;
+}
+
+/**
+ * A browser voice does not give its sound, but the natural ones tell when each
+ * word begins. Until the first word is told, the mouth moves in a likely rhythm.
+ */
+function rhythm(rate) {
+  const began = performance.now();
+  const syllable = 0.2 / rate;
+  let word = null; // { at, syllables }
+  const move = () => {
+    if (!word) {
+      const t = ((performance.now() - began) / 1000) * rate;
+      return Math.sin(2 * Math.PI * 0.45 * t + 1) < -0.93 ? 0 : 0.5 + 0.5 * Math.sin(2 * Math.PI * 4.4 * t + 1.4 * Math.sin(3.1 * t));
+    }
+    const at = (performance.now() - word.at) / 1000 / syllable;
+    if (at >= word.syllables) return 0;
+    // Every syllable opens the mouth, the first of a word the most.
+    return 0.2 + 0.8 * Math.sin(Math.PI * (at % 1)) * (at < 1 ? 1 : 0.75);
+  };
+  const onWord = (text) => {
+    const count = /\p{Script=Han}/u.test(text) ? text.length : (text.match(/[aeiouyàâæèéêëìîïòôœùûü]+/gi)?.length ?? 1);
+    word = { at: performance.now(), syllables: Math.max(1, count) };
+  };
+  return { move, onWord };
+}
+
 let turn = 0;
 let silence = () => {}; // stops whatever is sounding now
 let making = null;
@@ -192,6 +254,7 @@ let making = null;
 export function stopSpeaking() {
   turn++;
   making?.abort();
+  shape = null;
   speechSynthesis.cancel();
   silence();
 }
@@ -254,10 +317,14 @@ export function startSpeaking(id, { rate, voiceName, onStart = () => {} }) {
       const part = await partAt(i);
       if (turn !== mine) return "stopped";
       if (part === undefined) return "done";
+      let count = 1;
       try {
         if (names[0] === OWN) await playHere(part, id, rate, signal, starts, parts[i + 1]);
-        else await playInBrowser(part, browserVoices(id).find((v) => v.name === names[0]), rate, starts);
-        i++;
+        else {
+          count = together(parts, i);
+          await playInBrowser(parts.slice(i, i + count).join(""), browserVoices(id).find((v) => v.name === names[0]), rate, starts);
+        }
+        i += count;
       } catch (error) {
         if (turn !== mine) return "stopped";
         // An online voice fails without the internet, so carry on with the next.
@@ -286,9 +353,16 @@ const playInBrowser = (text, voice, rate, onPlaying) =>
     }, PATIENCE);
     const over = (settle) => (value) => {
       clearTimeout(late);
+      shape = null;
       settle(value);
     };
-    u.onstart = over(onPlaying);
+    u.onstart = () => {
+      clearTimeout(late);
+      const { move, onWord } = rhythm(rate);
+      shape = move;
+      u.onboundary = (event) => event.name === "word" && onWord(text.substr(event.charIndex, event.charLength || text.slice(event.charIndex).search(/\s|$/)));
+      onPlaying();
+    };
     u.onend = over(resolve);
     u.onerror = over((event) => reject(new Error(event?.error ?? "the voice failed")));
     silence = over(resolve);
@@ -317,9 +391,14 @@ async function playHere(text, id, rate, signal, onPlaying, following) {
   }
   const url = URL.createObjectURL(sound);
   const player = new Audio(url);
+  const move = await sound.arrayBuffer().then((file) => loudness(file, player)).catch(() => rhythm(rate).move);
+  if (signal.aborted) return URL.revokeObjectURL(url);
   try {
     await new Promise((resolve, reject) => {
-      player.onplaying = onPlaying;
+      player.onplaying = () => {
+        shape = move;
+        onPlaying();
+      };
       player.onended = resolve;
       player.onerror = () => reject(new Error("the sound could not be played"));
       silence = () => {
@@ -329,6 +408,7 @@ async function playHere(text, id, rate, signal, onPlaying, following) {
       player.play().catch(reject);
     });
   } finally {
+    if (shape === move) shape = null;
     URL.revokeObjectURL(url);
   }
 }
