@@ -1,0 +1,224 @@
+// Everything that talks to the language model, which runs on this PC in Ollama.
+// A small model corrects far more reliably when correcting is its only job, so
+// each turn is two requests: the tutor's reply, then a check of the learner's
+// sentence while the reply is being spoken.
+
+import { LANGUAGES, LEVELS } from "./languages.js";
+import { sameWords } from "./compare.js";
+
+export const MODELS = {
+  "gemma4:12b": { name: "Gemma 4 12B", note: "Better answers", size: "8 GB" },
+  "gemma4:e4b": { name: "Gemma 4 E4B", note: "Faster, less precise", size: "7 GB" },
+};
+
+const text = { type: "string" };
+const object = (properties) => ({
+  type: "object",
+  properties,
+  required: Object.keys(properties),
+  additionalProperties: false,
+});
+const list = (items, maxItems) => ({ type: "array", items, maxItems });
+
+// `reply` comes first so it can be spoken while the rest is still arriving.
+const turnSchema = (chinese) =>
+  object({
+    reply: text,
+    ...(chinese && { pinyin: text }),
+    translation: text,
+    hint: object({ text, ...(chinese && { pinyin: text }), meaning: text }),
+    scene_done: { type: "boolean" },
+  });
+
+const checkSchema = (chinese) => object({ better: text, ...(chinese && { pinyin: text }), why: text });
+
+const recapSchema = (chinese) =>
+  object({
+    summary: text,
+    went_well: text,
+    mistakes: list(object({ pattern: text, said: text, better: text }), 6),
+    facts: list(text, 12),
+    next_focus: text,
+    cards: list(object({ front: text, ...(chinese && { pinyin: text }), back: text, example: text }), 6),
+  });
+
+const LEVEL_RULES = {
+  A0: "Use only the most common words, in sentences of at most five words. Ask for one-word or two-word answers.",
+  A1: "Use present tense and very common words: one short sentence plus one short question.",
+  A2: "Use simple past and future and common words: at most two short sentences and a question.",
+  B1: "Speak naturally but plainly, at most three sentences. Introduce one useful expression now and then.",
+  B2: "Speak naturally, with idioms that a patient friend would use. Push for reasons and details.",
+  C1: "Speak as you would to a native speaker. Challenge opinions, use register and nuance.",
+};
+
+const languageName = (id) => (id === "zh" ? "Mandarin Chinese" : LANGUAGES[id].name);
+
+export function systemPrompt(id, profile, scene) {
+  const l = LANGUAGES[id];
+  const chinese = id === "zh";
+  const lines = [
+    `You are ${l.persona} You are helping one adult, an English speaker, learn to speak ${languageName(id)}.`,
+    `Always reply in ${languageName(id)}. Their level is ${profile.level} (${LEVELS[profile.level]}). ${LEVEL_RULES[profile.level]}`,
+    scene.id === "free" || scene.id === "story"
+      ? `Talk as yourself. The aim: ${scene.goal} scene_done is always false.`
+      : `Play a scene set in ${l.place}. You play ${scene.role}. The learner's aim: ${scene.goal} scene_done is true only once they have achieved all of it.`,
+    "The learner should do most of the talking. React to what they said, then ask one question. Never ask something they have already answered.",
+    "The reply is read aloud. Write only spoken words: no emoji, markup, stage directions or lists.",
+    "If the learner makes a mistake, do not mention it. Someone else corrects them.",
+    "Their words come from speech recognition, so ignore punctuation and capitals. If a message makes no sense, ask them to say it again.",
+    "translation: the reply in natural English. hint: one short answer the learner could give to your question, as the learner would say it, with its English meaning.",
+  ];
+  if (chinese) lines.push("Write Chinese in simplified characters. pinyin is the tone-marked pinyin of the text beside it.");
+  if (profile.goal) lines.push(`Why they are learning: ${profile.goal}`);
+  if (profile.focus) lines.push(`Give them chances to practise this, without announcing it: ${profile.focus}`);
+  if (profile.facts.length) lines.push(`You remember about them: ${profile.facts.join(" ")}`);
+  return lines.join("\n");
+}
+
+const checkPrompt = (id, said) => `Stop the conversation for a moment and act as a careful ${languageName(id)} teacher. The learner now says, as written down by speech recognition:
+
+${said}
+
+better: the same sentence with real errors of grammar or word choice corrected, as a native speaker would say it, changing as little as possible. If a native speaker could say the sentence as it is, copy it exactly. Ignore punctuation, capitals and spelling, and do not change style.${id === "zh" ? "\npinyin: the tone-marked pinyin of better." : ""}
+why: one short sentence in English that names the error and the rule, or empty if you changed nothing.`;
+
+/** Reads a string field out of JSON that may still be arriving. */
+export function partialField(json, field) {
+  const start = json.match(new RegExp(`"${field}"\\s*:\\s*"`));
+  if (!start) return null;
+  const rest = json.slice(start.index + start[0].length);
+  const body = rest.match(/^(?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*/)[0];
+  return { value: JSON.parse(`"${body}"`), complete: rest[body.length] === '"' };
+}
+
+export class TutorError extends Error {}
+
+const HEADERS = { "content-type": "application/json", "x-trevoci": "1" };
+
+/** Sends a request to Ollama and yields each JSON line of the answer. */
+async function* lines(path, body, signal) {
+  let response;
+  try {
+    response = await fetch(path, { method: "POST", headers: HEADERS, body: JSON.stringify(body), signal });
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new TutorError("Trevoci is no longer running. Close this window and start it again.");
+  }
+  if (response.status === 502) throw new TutorError("Ollama is not running. Start it, then try again.");
+  if (!response.ok) {
+    const { error } = await response.json().catch(() => ({}));
+    throw new TutorError(`The model could not answer: ${error ?? response.status}`);
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    rest += value ?? "";
+    const parts = rest.split("\n");
+    rest = parts.pop();
+    for (const part of parts) {
+      if (!part.trim()) continue;
+      const line = JSON.parse(part);
+      if (line.error) throw new TutorError(`The model stopped: ${line.error}`);
+      yield line;
+    }
+    if (done) return;
+  }
+}
+
+const CONTEXT = 8192;
+const OPTIONS = { num_ctx: CONTEXT, temperature: 0.4, num_predict: 1200 };
+
+async function ask({ model, messages, schema, signal, onText, temperature }) {
+  let raw = "";
+  let reason;
+  for await (const line of lines("/api/chat", {
+    model,
+    messages,
+    format: schema,
+    think: false,
+    keep_alive: "30m",
+    options: { ...OPTIONS, ...(temperature !== undefined && { temperature }) },
+  }, signal)) {
+    raw += line.message?.content ?? "";
+    if (line.done) reason = line.done_reason;
+    else onText?.(raw);
+  }
+  if (reason !== "stop") throw new TutorError("The answer was cut off. Try again.");
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new TutorError("The model's answer was garbled. Try again.");
+  }
+}
+
+export const OPENING = "(The learner has just arrived. Greet them in one short line and ask your first question.)";
+
+/** Drops the oldest exchanges in blocks, so the start stays the same for many turns. */
+export function recent(messages) {
+  const extra = messages.length - 41;
+  return extra <= 0 ? messages : messages.slice(Math.ceil(extra / 20) * 20);
+}
+
+const withSystem = (system, messages) => [{ role: "system", content: system }, ...recent(messages)];
+
+export const tutorTurn = ({ id, system, messages, ...options }) =>
+  ask({ ...options, messages: withSystem(system, messages), schema: turnSchema(id === "zh") });
+
+/** Corrects the last message. Resolves null when there was nothing to correct. */
+export async function check({ id, system, messages, ...options }) {
+  const said = messages.at(-1).content;
+  // The same beginning as the tutor turn, so the model has already read it.
+  const asked = [...messages.slice(0, -1), { role: "user", content: checkPrompt(id, said) }];
+  const value = await ask({ ...options, messages: withSystem(system, asked), schema: checkSchema(id === "zh"), temperature: 0 });
+  return !value.better.trim() || sameWords(said, value.better, id) ? null : { said, ...value };
+}
+
+export function writeRecap({ id, profile, scene, turns, ...options }) {
+  const chinese = id === "zh";
+  const system = [
+    `You keep the learning record of one adult, an English speaker learning ${languageName(id)} at level ${profile.level}.`,
+    "You receive the current record, a transcript of a conversation with their tutor, and the corrections made during it.",
+    "Write in English, except for quoted sentences and card fronts and examples. Judge only what the transcript shows, and quote only what is in it.",
+    "summary: one or two sentences on what they managed to talk about, addressed to them as you. went_well: one specific thing they said correctly, quoted from a line that is not marked as having a mistake.",
+    "mistakes: the updated list of recurring error patterns, most important first, taken from the record and the corrections only. Merge duplicates. Leave it empty if there are none.",
+    "facts: the updated list of lasting facts the learner stated about themselves, as short English sentences. Has a sister in Lyon is a lasting fact. Worked late yesterday and Is tired are not, so leave such things out. Leave out health, money and other sensitive matters. Never include facts about the tutor.",
+    "next_focus: one concrete thing to practise next time.",
+    `cards: three to six useful words or short phrases from the transcript, not trivial for their level. front is in ${languageName(id)}, back is its English meaning, example is one short sentence in ${languageName(id)}.${chinese ? " pinyin is the tone-marked pinyin of front." : ""}`,
+  ].join("\n");
+  const record = JSON.stringify({ mistakes: profile.mistakes, facts: profile.facts });
+  const transcript = turns.map((t) => `${t.who === "tutor" ? "Tutor" : t.fix ? "Learner (has a mistake)" : "Learner"}: ${t.text}`).join("\n");
+  const fixes = turns.filter((t) => t.fix).map((t) => `"${t.fix.said}" should be "${t.fix.better}": ${t.fix.why}`).join("\n");
+  return ask({
+    ...options,
+    schema: recapSchema(chinese),
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: `Record: ${record}\n\nScene: ${scene.title}\n\nTranscript:\n${transcript.slice(-9000)}\n\nCorrections:\n${fixes || "none"}` },
+    ],
+  });
+}
+
+// ---- Setup -------------------------------------------------------------------
+
+/** "missing" (not installed), "stopped", "no-model" or "ready". */
+export async function status(model) {
+  const { ollama } = await (await fetch("/status")).json();
+  if (ollama !== "running") return ollama;
+  const { models } = await (await fetch("/api/tags")).json();
+  return models.some((m) => m.name === model) ? "ready" : "no-model";
+}
+
+export async function download(model, onProgress) {
+  const parts = {};
+  for await (const line of lines("/api/pull", { model })) {
+    if (line.total) parts[line.digest] = [line.completed ?? 0, line.total];
+    const all = Object.values(parts);
+    onProgress(all.reduce((n, p) => n + p[0], 0), all.reduce((n, p) => n + p[1], 0));
+  }
+}
+
+/** Loads the model into memory ahead of the first conversation. */
+export async function warm(model) {
+  for await (const _ of lines("/api/chat", { model, messages: [], keep_alive: "30m", options: OPTIONS }));
+}

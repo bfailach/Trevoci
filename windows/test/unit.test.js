@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as store from "../web/store.js";
+import { compare, sameWords } from "../web/compare.js";
+import { partialField, recent, systemPrompt } from "../web/tutor.js";
+import { SCENES } from "../web/languages.js";
+
+test("a reply is readable at every cut of the stream", () => {
+  const said = 'Dit "où"\n你好 \\ fin';
+  const full = JSON.stringify({ reply: said, pinyin: "" }).replace("ù", "\\u00f9");
+  for (let i = 0; i <= full.length; i++) {
+    const field = partialField(full.slice(0, i), "reply");
+    if (field?.complete) assert.equal(field.value, said);
+    else if (field) assert.ok(said.startsWith(field.value));
+  }
+  assert.equal(partialField(full, "reply").complete, true);
+});
+
+test("comparison marks only the missing words", () => {
+  const marks = (t, h, id) => compare(t, h, id).filter((u) => !u.heard).map((u) => u.text);
+  assert.deepEqual(marks("Vorrei un caffè, per favore.", "vorrei caffè per favore", "it"), ["un"]);
+  assert.deepEqual(marks("J’ai mangé à l’école.", "j'ai mangé à l'école", "fr"), []);
+  assert.deepEqual(marks("我想喝咖啡。", "我要喝咖啡", "zh"), ["想"]);
+});
+
+test("punctuation, capitals and accents are not mistakes, words are", () => {
+  assert.ok(sameWords("ciao come stai", "Ciao, come stai?", "it"));
+  assert.ok(sameWords("ou est la gare", "Où est la gare ?", "fr"));
+  assert.ok(!sameWords("ho andato", "sono andato", "it"));
+  assert.ok(!sameWords("我有两个本书", "我有两本书。", "zh"));
+});
+
+test("a long conversation keeps its newest lines and starts with the learner", () => {
+  const all = Array.from({ length: 101 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: String(i) }));
+  for (let n = 1; n <= 101; n += 2) {
+    const kept = recent(all.slice(0, n));
+    assert.equal(kept[0].role, "user");
+    assert.equal(kept.at(-1).content, String(n - 1));
+    assert.ok(kept.length <= 41);
+  }
+});
+
+test("cards come back later when known and at once when not", () => {
+  const l = { cards: [] };
+  const now = new Date(2026, 11, 25, 22).getTime();
+  store.addCards(l, [{ front: "ciao" }, { front: "ciao" }, { front: "" }], now);
+  assert.equal(l.cards.length, 1);
+  store.gradeCard(l.cards[0], true, now);
+  assert.equal(store.localDay(l.cards[0].due), "2026-12-26");
+  assert.equal(store.dueCards(l, now).length, 0);
+  store.gradeCard(l.cards[0], false, now);
+  assert.equal(store.dueCards(l, now).length, 1);
+});
+
+test("streak survives until the end of the next day", () => {
+  const at = (d) => ({ at: new Date(2026, 11, d, 12).getTime(), minutes: 5 });
+  store.state.languages.it.sessions = [at(22), at(24)];
+  store.state.languages.zh.sessions = [at(23)];
+  assert.equal(store.streak(new Date(2026, 11, 25, 9).getTime()), 3);
+  assert.equal(store.streak(new Date(2026, 11, 26, 9).getTime()), 0);
+});
+
+test("the prompt carries memory, and pinyin only for Chinese", () => {
+  const p = { level: "A1", goal: "work", focus: "past tense", facts: ["Has a dog."], mistakes: [] };
+  assert.match(systemPrompt("zh", p, SCENES[1]), /simplified characters[\s\S]*Has a dog/);
+  assert.doesNotMatch(systemPrompt("fr", p, SCENES[0]), /pinyin/);
+});
+
+test("a damaged backup changes nothing", () => {
+  const before = store.exportData();
+  assert.throws(() => store.importData("{}"));
+  assert.throws(() => store.importData("nonsense"));
+  assert.equal(store.exportData(), before);
+});
