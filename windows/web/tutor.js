@@ -266,7 +266,7 @@ export async function judge({ id, exercise, said, ...options }) {
 One good answer: ${answer}
 The learner said: ${said}
 
-better: the learner's sentence with real errors of grammar or word choice corrected, changing as little as possible. If it is correct, copy it exactly, even if it differs from the good answer.${id === "zh" ? "\npinyin: the tone-marked pinyin of better." : ""}
+better: the learner's sentence with real errors of grammar or word choice corrected, changing as little as possible. If it is correct, copy it exactly, even if it differs from the good answer: another word, an added pronoun, a small extra detail, or the forms of a man or of a woman are not errors.${id === "zh" ? "\npinyin: the tone-marked pinyin of better." : ""}
 why: one short sentence in English that names the error and the rule, or empty if you changed nothing.
 fits: true if the learner's sentence says what was asked, whatever its errors. false if it means something else or is only a part of it.` },
     ],
