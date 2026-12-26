@@ -26,7 +26,14 @@ prompts are original.
 Press the space bar or the microphone button to speak. Close the window to finish: the
 program ends half a minute later and frees the graphics card.
 
-Random encounter, on the first screen, makes up an everyday situation to act out: who you
+The first screen shows one situation at a time. The arrows on the screen or the keyboard, or the
+names along the bottom, choose another. Start begins it.
+
+In a conversation the screen holds the tutor's latest sentence. If yours had a mistake, it stands
+above, with the wrong words struck out and the right ones beside them. Earlier lines brings back
+the rest, and Type instead opens a box for writing.
+
+Random encounter, among the situations, makes up an everyday one to act out: who you
 meet, what has happened and what to achieve. Another one makes up the next.
 
 Halfway through an encounter something goes wrong, and the aim changes. The people you meet
@@ -37,7 +44,7 @@ back. You put your own sentence right, then say four new ones that need the same
 first try counts, and four of five is a pass. After three passes on different days the mistake
 leaves the list.
 
-Listening practice keeps the tutor's words hidden until you answer. You can also write down
+Listening practice, among the situations too, keeps the tutor's words hidden until you answer. You can also write down
 what you heard and see what you missed; for Chinese, pinyin without tones will do. Hide text
 does the same in any conversation.
 
@@ -106,8 +113,8 @@ in `node/`, which runs the readable code in `app/`:
 - `placement.mjs` reads from Ollama's log how much of the model is on the graphics card.
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
   `microphone.js` and `recorder.js` (recording for the recognition on this PC),
-  `store.js` (learning data), `compare.js` (say it again), `stage.js` (the orb and its
-  faces), `encounters.js` (what random encounters are made of and who returns), `drill.js` (the
+  `store.js` (learning data), `compare.js` (say it again, and what a correction changed),
+  `poster.js` (the large titles), `stage.js` (the orb and its faces), `encounters.js` (what random encounters are made of and who returns), `drill.js` (the
   practice of a mistake).
   `orb-dawn.webp` was rendered beforehand, so that the orb takes almost nothing from the
   graphics card, which the language model needs.

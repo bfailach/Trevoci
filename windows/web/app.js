@@ -1,13 +1,14 @@
 import { LANGUAGES, LEVELS, SCENES } from "./languages.js";
 import * as store from "./store.js";
 import { MODELS, OPENING, TutorError, check, downloadHearing, downloadModel, downloadVoices, complicationNote, inventEncounter, judge, lastSpeed, partialField, performance as modelPerformance, status, systemPrompt, tutorTurn, warm, writeExercises, writeRecap } from "./tutor.js";
-import { caught, compare } from "./compare.js";
+import { amend, caught, compare } from "./compare.js";
 import { addExercises, isOver, isPassed, newDrill, nextExercise, setVerdict } from "./drill.js";
 import { whoReturns } from "./encounters.js";
 import * as voice from "./voice.js";
 import { enliven, nudge } from "./glass.js";
 import * as sounds from "./sounds.js";
 import { readTones, tonesView } from "./tones.js";
+import { halves, poster, titleView } from "./poster.js";
 import { mark, setStage, stage } from "./stage.js";
 
 const app = document.getElementById("app");
@@ -18,6 +19,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`;
 
 let view = "setup";
+let picked = "free"; // the situation on the first screen
 let setup = { state: "checking" };
 let ownVoices = "unavailable"; // the tutors' own: "ready", "missing" or "unavailable"
 let ownHearing = {}; // the recognizers on this PC, likewise for each language
@@ -64,36 +66,40 @@ const HEARING_ALSO = { it: " It also understands French.", fr: " It also underst
 function setupScreen() {
   const m = MODELS[store.state.model];
   const { state, done, total, error } = setup;
-  const inside = {
-    checking: `<h1>Starting</h1><p class="soft">Looking for the language model.</p>`,
-    stopped: `<h1>Starting</h1><p class="soft">Waking Ollama, the program that runs the language model.</p>`,
-    missing: `<h1>One program to install</h1><p>Trevoci thinks with a free language model that runs on this PC, inside a program called Ollama. No account or key is needed.</p>
+  const [title, below] = {
+    checking: ["Getting ready", `<p class="soft">Looking for the language model.</p>`],
+    stopped: ["Getting ready", `<p class="soft">Waking Ollama, the program that runs the language model.</p>`],
+    missing: ["One program to install", `<p>Trevoci thinks with a free language model that runs on this PC, inside a program called Ollama. No account or key is needed.</p>
       <p><a href="https://ollama.com/download/windows" target="_blank" rel="noopener">Download Ollama for Windows</a>, install it, then come back here.</p>
-      <button class="primary" data-do="checkSetup">I have installed it</button>`,
-    "no-model": `<h1>Download the language model</h1><p>${m.name}, about ${m.size}. This happens once.</p>
-      <button class="primary" data-do="download">Download ${m.name}</button>`,
-    "no-voices": `<h1>Download the tutors' voices</h1><p>Nerina, Bastien and Lin Yue speak with voices that run on this PC, about ${VOICES_SIZE}. This happens once, and nothing needs to be installed in Windows.</p>
-      <button class="primary" data-do="downloadVoices">Download the voices</button>
-      <button class="quiet" data-do="skipVoices">Use the browser's voices for now</button>`,
-    "no-hearing": `<h1>Download ${current().name} listening</h1><p>${current().tutor} understands you with a recognizer that runs on this PC, about ${HEARING_SIZE[store.state.current]}.${HEARING_ALSO[store.state.current]} This happens once.</p>
-      <button class="primary" data-do="downloadHearing">Download ${current().name} listening</button>
-      <button class="quiet" data-do="checkSetup">Use the browser's recognition for now</button>`,
-    downloading: `<h1>Downloading</h1><progress id="progress" max="100" value="${total ? (done / total) * 100 : 0}"></progress><p class="soft" id="amount">${amount(done, total)}</p><p>Keep this window open. If it stops, start it again.</p>`,
+      <button class="primary" data-do="checkSetup">I have installed it</button>`],
+    "no-model": ["Download the language model", `<p>${m.name}, about ${m.size}. This happens once.</p>
+      <button class="primary" data-do="download">Download ${m.name}</button>`],
+    "no-voices": ["Download the tutors' voices", `<p>Nerina, Bastien and Lin Yue speak with voices that run on this PC, about ${VOICES_SIZE}. This happens once, and nothing needs to be installed in Windows.</p>
+      <div class="row"><button class="primary" data-do="downloadVoices">Download the voices</button>
+      <button class="quiet" data-do="skipVoices">Use the browser's voices for now</button></div>`],
+    "no-hearing": [`Download ${current().name} listening`, `<p>${current().tutor} understands you with a recognizer that runs on this PC, about ${HEARING_SIZE[store.state.current]}.${HEARING_ALSO[store.state.current]} This happens once.</p>
+      <div class="row"><button class="primary" data-do="downloadHearing">Download ${current().name} listening</button>
+      <button class="quiet" data-do="checkSetup">Use the browser's recognition for now</button></div>`],
+    downloading: ["Download under way", `<progress id="progress" max="100" value="${total ? (done / total) * 100 : 0}"></progress><p class="soft" id="amount">${amount(done, total)}</p><p>Keep this window open. If it stops, start it again.</p>`],
   }[state];
-  return `${header()}<div class="page">${stage(["missing", "no-model", "no-voices", "no-hearing"].includes(state) ? "idle" : "thinking")}<div class="body">${error ? `<p class="problem">${esc(error)}</p>` : ""}${inside}</div></div>`;
+  const waits = ["missing", "no-model", "no-voices", "no-hearing"].includes(state);
+  return `${header()}${poster(title, stage(waits ? "idle" : "thinking"), `${error ? `<p class="problem">${esc(error)}</p>` : ""}${below}`)}`;
 }
 
-const header = (inside = "") => `<header class="bar"><b class="logo">trevoci</b>${inside}</header>`;
+const header = (left = "", right = "") => `<header class="bar"><div class="left">${left}</div><b class="logo">trevoci</b><div class="right">${right}</div></header>`;
 
-const nav = () => header(`<nav class="tabs">${[
+const languageBar = () => `<div class="languages">${Object.entries(LANGUAGES).map(([id, l]) =>
+  `<button data-do="language" data-arg="${id}" aria-pressed="${id === store.state.current}">${l.name}</button>`).join("")}</div>`;
+
+/** The top of the main screens. `left` replaces the languages where they cannot be changed. */
+const nav = (left = languageBar()) => header(left, `<nav class="tabs">${[
   ["home", "Talk"],
   ["review", `Review${store.dueCards(store.lang()).length ? ` (${store.dueCards(store.lang()).length})` : ""}`],
   ["progress", "Progress"],
   ["settings", "Settings"],
 ].map(([id, label]) => `<button data-do="go" data-arg="${id}" ${view === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>`);
 
-const languageBar = () => `<div class="languages">${Object.entries(LANGUAGES).map(([id, l]) =>
-  `<button data-do="language" data-arg="${id}" aria-pressed="${id === store.state.current}">${l.name}</button>`).join("")}</div>`;
+const back = () => header(`<button data-do="go" data-arg="home">Back</button>`);
 
 const isSlow = () => engine?.loaded && engine.layers && engine.layers[0] < engine.layers[1];
 const placed = () => `${engine.layers[0]} of the language model's ${engine.layers[1]} layers`;
@@ -126,54 +132,127 @@ const levelOptions = (chosen) => Object.entries(LEVELS).map(([id, label]) =>
 
 const lacksHearing = () => ownHearing[store.state.current] === "missing";
 
+const ARROWS = { back: "M20 12H4M10 6l-6 6 6 6", on: "M4 12h16M14 6l6 6-6 6" };
+const arrow = (way, label) => `<button class="arrow" data-do="step" data-arg="${way === "on" ? 1 : -1}" aria-label="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="${ARROWS[way]}"/></svg></button>`;
+
+/** What the first screen offers, one at a time. `start` is the action that begins it. */
+function offers() {
+  const [free, ...scenes] = SCENES;
+  const l = current();
+  return [
+    { id: "free", title: free.title, about: `<span lang="${l.speech}">${l.hello}</span> ${l.tutor} is in ${l.place}, ready for whatever comes up.`, start: "talk", face: "calm" },
+    { id: "surprise", title: "Random encounter", about: "Something unexpected happens to you, and you have to talk your way through it.", start: "surprise", face: "surprised" },
+    { id: "listening", title: "Listening practice", about: `${l.tutor}'s words stay hidden until you have answered them or written them down.`, start: "listening", face: "curious" },
+    ...scenes.map(({ id, title, short, goal }) => ({ id, title, short, about: goal, start: "talk", face: "happy" })),
+  ];
+}
+
+const offer = ({ id, about, start }) => `<p id="about">${about}</p>
+  <div class="start">${arrow("back", "Previous situation")}<button class="primary" id="start" data-do="${start}" data-arg="${id}">${MIC}<span>Start</span></button>${arrow("on", "Next situation")}</div>`;
+
 function home() {
   const l = current();
   const p = store.lang();
-  const due = store.dueCards(p).length;
-  const mistakes = store.dueMistakes(p).length;
-  const start = p.level
-    ? `<div class="scenes">${SCENES.filter((s) => s.id !== "free").map((s) => `<button data-do="talk" data-arg="${s.id}"><b>${s.title}</b><span class="soft small">${s.goal}</span></button>`).join("")}</div>`
-    : `<form class="stack" data-submit="begin">
+  if (!p.level) {
+    return `${nav()}${poster([l.hello, l.intro], stage(), `<form class="begin" data-submit="begin">
         <label>Your ${l.name} level<select id="level" name="level">${levelOptions("A1")}</select></label>
         <label>Why are you learning it? (optional)<input id="goal" name="goal" maxlength="200" autocomplete="off"></label>
-        <button class="primary">Meet ${l.tutor}</button></form>`;
-  return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}${lacksHearing() ? `<p class="notice">${l.name} speech is recognized by the online service of the browser, which can fail. <button data-do="downloadHearing">Download listening for this PC, ${HEARING_SIZE[store.state.current]}</button></p>` : ""}<div class="home">
-    <div class="hello"><h1 lang="${l.speech}">${l.hello}</h1><p class="soft">${l.tutor}, ${l.place}${p.level ? `. Level ${p.level}` : ""}</p>
-      ${p.level ? `<button class="primary" data-do="talk" data-arg="free">${MIC}Just talk</button><button class="quiet" data-do="surprise">Random encounter</button><button class="quiet" data-do="listening">Listening practice</button>` : ""}
-      ${mistakes ? `<button class="link" data-do="practise">${mistakes} ${mistakes === 1 ? "mistake" : "mistakes"} to practise</button>` : ""}
-      ${due ? `<button class="link" data-do="go" data-arg="review">${due} ${due === 1 ? "card" : "cards"} to review</button>` : ""}
-      ${p.pending ? `<p>Your last conversation has no recap yet.</p><button class="quiet" data-do="finishRecap">Write the recap</button>` : ""}
-      ${p.focus ? `<p><span class="tag">Next to practise</span>${esc(p.focus)}</p>` : ""}</div>
-    ${stage()}
-    ${start}</div>${languageBar()}`;
+        <button class="primary">Meet ${l.tutor}</button></form>`, l.speech)}`;
+  }
+  const due = store.dueCards(p).length;
+  const mistakes = store.dueMistakes(p).length;
+  const all = offers();
+  const pick = all.find((o) => o.id === picked);
+  return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}${lacksHearing() ? `<p class="notice">${l.name} speech is recognized by the online service of the browser, which can fail. <button data-do="downloadHearing">Download listening for this PC, ${HEARING_SIZE[store.state.current]}</button></p>` : ""}
+    ${poster(pick.title, stage("idle", pick.face), `<div class="offer">
+      <div class="due">
+        ${p.pending ? `<button class="link" data-do="finishRecap">Write the recap of your last conversation</button>` : ""}
+        ${mistakes ? `<button class="link" data-do="practise">${mistakes} ${mistakes === 1 ? "mistake" : "mistakes"} to practise</button>` : ""}
+        ${due ? `<button class="link" data-do="go" data-arg="review">${due} ${due === 1 ? "card" : "cards"} to review</button>` : ""}</div>
+      <div id="offer">${offer(pick)}</div>
+      <div class="focus">${p.focus ? `<p><span class="tag">Next to practise</span>${esc(p.focus)}</p>` : ""}</div></div>
+      <div class="picks">${all.map((o) => `<button data-do="pick" data-arg="${o.id}" aria-pressed="${o === pick}">${o.short ?? o.title}</button>`).join("")}</div>`)}`;
+}
+
+/** Brings a name in the row of situations into view. Moves the row only, never the page. */
+function showPick(button) {
+  const row = button?.parentElement;
+  if (row) row.scrollLeft += button.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - button.offsetWidth) / 2;
+}
+
+/** Changes the situation on offer without drawing the screen anew, so that the orb stays in motion. */
+function pick(id) {
+  if (picked === id) return;
+  const focused = document.activeElement?.closest("#offer [data-do]")?.dataset;
+  picked = id;
+  const o = offers().find((x) => x.id === id);
+  $("#title").innerHTML = titleView(halves(o.title));
+  $("#title").className = "entering";
+  $("#offer").innerHTML = offer(o);
+  if (focused) $(`#offer [data-do="${focused.do}"][data-arg="${focused.arg}"]`)?.focus();
+  for (const button of app.querySelectorAll(".picks button")) {
+    button.setAttribute("aria-pressed", button.dataset.arg === id);
+    if (button.dataset.arg === id) showPick(button);
+  }
+  setStage($("#stage"), "idle", o.face);
+}
+
+function step(way) {
+  const ids = offers().map((o) => o.id);
+  pick(ids[(ids.indexOf(picked) + Number(way) + ids.length) % ids.length]);
 }
 
 function encounterScreen() {
   const { busy, error, scene } = encounter;
-  const again = scene?.person.met.length;
-  const inside = busy
-    ? `<h1>Making up an encounter</h1><p class="soft">Somewhere in ${current().place}.</p>`
-    : error
-      ? `<h1>No encounter yet</h1><p class="problem">${esc(error)}</p><button class="primary" data-do="another">Try again</button>`
-      : `<p class="tag">${again ? `You meet ${esc(scene.person.name)} again` : "Random encounter"}</p><h1>${esc(scene.title)}</h1><p>${esc(scene.situation)}</p><p><span class="tag">Your aim</span>${esc(scene.goal)}</p>
-        ${again ? `<p class="soft"><span class="tag">Last time</span>${esc(toYou(scene.person.met.at(-1).memory))}</p>` : ""}
-        <div class="row"><button class="primary" data-do="meet">${MIC}Start</button><button class="quiet" data-do="another">Another one</button></div>`;
-  return `${header(`<button class="quiet" data-do="go" data-arg="home">Back</button>`)}<div class="page">${stage(busy ? "thinking" : "idle", error ? "broken" : "curious")}<div class="body">${inside}</div></div>`;
+  if (busy) return `${back()}${poster("Making up an encounter", stage("thinking"), `<p class="soft">Somewhere in ${current().place}.</p>`)}`;
+  if (error) return `${back()}${poster("No encounter yet", stage("idle", "broken"), `<p class="problem">${esc(error)}</p><button class="primary" data-do="another">Try again</button>`)}`;
+  const last = scene.person.met.at(-1);
+  return `${back()}${poster(scene.title, stage("idle", "curious"), `<div class="offer">
+    <div class="due"><p><span class="tag">${last ? `You meet ${esc(scene.person.name)} again` : "Random encounter"}</span>${esc(scene.situation)}</p></div>
+    <div class="start"><button class="primary" data-do="meet">${MIC}Start</button><button class="quiet" data-do="another">Another one</button></div>
+    <div class="focus"><p><span class="tag">Your aim</span>${esc(scene.goal)}</p>${last ? `<p><span class="tag">Last time</span>${esc(toYou(last.memory))}</p>` : ""}</div></div>`)}`;
 }
 
 function talkScreen() {
-  return `<div class="talk">
-    ${header(`<span class="soft">${esc(talk.scene.title)}</span><button data-do="hide">${talk.hide ? "Show" : "Hide"} text</button><button data-do="translations">${store.state.translations ? "Hide" : "Show"} English</button><button class="quiet" data-do="leave">End</button>`)}
-    <div class="scene">${stage(talk.mood, talk.face)}<div class="aim" id="aim">${aim()}</div></div>
-    <div class="lines" id="lines">${talk.lines.map(line).join("")}</div>
+  return `<div class="talk" data-words="${amountOfWords()}" id="talk">
+    ${header(`<span>${esc(talk.scene.title)}</span>`, `<button data-do="history" id="history">${historyLabel()}</button><button data-do="hide">${talk.hide ? "Show" : "Hide"} text</button><button data-do="translations">${store.state.translations ? "Hide" : "Show"} English</button><button data-do="leave">End</button>`)}
+    <div class="scene"><div class="aim" id="aim">${aim()}</div>${stage(talk.mood, talk.face)}<div class="hint" id="hint">${hint()}</div></div>
+    <div class="lines" id="lines">${lines()}</div>
     <div class="controls" id="controls">${controls()}</div></div>`;
+}
+
+const historyLabel = () => (talk.history ? "Latest lines" : "Earlier lines");
+
+/** Where the present exchange begins: with the last answer, or with the question that is being answered. */
+function present() {
+  const mine = talk.lines.findLastIndex((x) => x.who === "me");
+  return mine === talk.lines.length - 1 ? Math.max(0, mine - 1) : Math.max(0, mine);
+}
+
+/** Like subtitles: only the present exchange, unless the earlier lines are asked for. */
+function lines() {
+  const from = present();
+  return talk.lines.map((item, i) => (i < from ? `<div class="past" ${talk.history ? "" : "hidden"}>${line(item, i)}</div>` : line(item, i))).join("");
+}
+
+/** How much of the screen the words need beside the orb. */
+function amountOfWords() {
+  const shown = talk.lines.slice(present());
+  if (talk.history || shown.some((x) => x.tones || x.reading || x.dictation || x.fix?.result)) return "most";
+  return shown.some((x) => x.fix) ? "more" : "some";
+}
+
+function hint() {
+  const { showHint, lines: all } = talk;
+  const help = showHint && all.at(-1)?.hint;
+  return help ? `<p><span class="tag">You could say</span><b lang="${current().speech}">${esc(help.text)}</b></p>${help.pinyin ? `<p class="pinyin">${esc(help.pinyin)}</p>` : ""}<p class="soft">${esc(help.meaning)}</p>` : "";
 }
 
 /** What to achieve. Conversations with the tutors themselves have no aim. */
 function aim() {
   const { id, goal, newGoal } = talk.scene;
   if (id === "free" || id === "story") return "";
-  return talk.complicatedAt ? `<p><span class="tag">Complication</span>${esc(newGoal)}</p>` : `<p class="soft"><span class="tag">Your aim</span>${esc(goal)}</p>`;
+  return talk.complicatedAt ? `<p><span class="tag">Complication</span>${esc(newGoal)}</p>` : `<p><span class="tag">Your aim</span>${esc(goal)}</p>`;
 }
 
 /** Memories are kept in the third person, for the model. On screen they speak to the learner. */
@@ -185,9 +264,9 @@ const isHidden = (item) => talk.hide && !item.shown;
 const unread = (text) => text.replace(/\p{Script=Han}/gu, "口").replace(/(?!口)[\p{L}\p{N}]/gu, "o");
 
 function hiddenLine(item, index) {
-  return `<div class="tutor"><p class="say unread" aria-label="Hidden until you answer">${unread(item.text)}</p>
-    ${item.ready ? `<div class="links"><button data-do="replay" data-arg="${index}">Play again</button><button data-do="slow" data-arg="${index}">Slower</button><button data-do="reveal" data-arg="${index}">Show the text</button></div>
-    ${item === talk.lines.at(-1) ? `<form class="type heard" data-submit="heard"><input id="heard" name="heard" aria-label="Write what you heard" placeholder="${store.state.current === "zh" ? "What you heard, in pinyin or characters" : "Write what you heard"}" autocomplete="off" spellcheck="false"><button class="quiet">Check</button></form>` : ""}` : ""}</div>`;
+  return `<div class="tutor ${item.ready ? "ready" : ""}"><p class="say unread" aria-label="Hidden until you answer">${unread(item.text)}</p>
+    ${item.ready ? `${item === talk.lines.at(-1) ? `<form class="type heard" data-submit="heard"><input id="heard" name="heard" aria-label="Write what you heard" placeholder="${store.state.current === "zh" ? "What you heard, in pinyin or characters" : "Write what you heard"}" autocomplete="off" spellcheck="false"><button class="quiet">Check</button></form>` : ""}
+    <div class="links"><button data-do="reveal" data-arg="${index}">Show the text</button></div>` : ""}</div>`;
 }
 
 const marked = (units, chinese) => units.map((u) => `<span class="unit ${u.heard ? "" : "missed"}">${esc(u.text)}</span>`).join(chinese ? "" : " ");
@@ -205,12 +284,14 @@ function line(item, index) {
     return `<p class="mine" lang="${speech}">${esc(item.text)}</p>${item.fix ? correction(item.fix, index) : ownTones(item, index)}`;
   }
   if (isHidden(item)) return hiddenLine(item, index);
-  return `<div class="tutor"><p class="say" lang="${speech}">${esc(item.text)}</p>
+  return `<div class="tutor ${item.ready ? "ready" : ""}"><p class="say ${item.text.length > (store.state.current === "zh" ? 32 : 80) ? "long" : ""}" lang="${speech}">${esc(item.text)}</p>
     ${item.pinyin ? `<p class="pinyin">${esc(item.pinyin)}</p>` : ""}
     ${store.state.translations && item.translation ? `<p class="soft">${esc(item.translation)}</p>` : ""}
     ${item.dictation ? dictation(item.dictation) : ""}
-    ${item.ready ? `<div class="links"><button data-do="replay" data-arg="${index}">Play again</button><button data-do="slow" data-arg="${index}">Slower</button></div>` : ""}</div>`;
+    ${item.ready && index < present() ? `<div class="links">${again(index)}</div>` : ""}</div>`;
 }
+
+const again = (index, off = "") => `<button data-do="replay" data-arg="${index}" ${off}>Play again</button><button data-do="slow" data-arg="${index}" ${off}>Slower</button>`;
 
 const READING = `<p class="small soft">Reading the tones</p>`;
 
@@ -221,49 +302,54 @@ const ownTones = ({ recording, reading, tones }, index) =>
 /** What was said, with the words that the correction does not keep out of focus. */
 const blur = (said, better) => mark(said, compare(said, better, store.state.current)).map(({ text, off }) => (off ? `<span class="off">${esc(text)}</span>` : esc(text))).join("");
 
+const TAGS = { out: "del", in: "ins" };
+
+/** The correction in one line, with the learner's mistake struck out where it was made. */
+function amended(said, better) {
+  const pieces = amend(said, better, store.state.current);
+  if (!pieces) return `<del>${esc(said)}</del><br><ins>${esc(better)}</ins>`;
+  return pieces.map(({ kind, text }) => (TAGS[kind] ? `<${TAGS[kind]}>${esc(text)}</${TAGS[kind]}>` : esc(text))).join("");
+}
+
 function correction(fix, index) {
   const tries = fix.result
-    ? `<p lang="${current().speech}">${fix.result.map((u) => `<span class="unit ${u.heard ? "" : "missed"}">${esc(u.text)}</span>`).join(store.state.current === "zh" ? "" : " ")}</p>
+    ? `<p lang="${current().speech}">${marked(fix.result, store.state.current === "zh")}</p>
        <p class="small soft">${fix.result.every((u) => u.heard) ? "Every word was understood." : "Underlined parts were not recognized."}</p>${fix.reading ? READING : fix.tones ? tonesView(fix.tones, current().tutor) : ""}`
     : "";
-  const { said, better } = fix;
-  return `<div class="fix"><p class="tag">Out of focus</p><p class="said" lang="${current().speech}">${blur(said, better)}</p>
-    <p class="tag">In focus</p><p class="better" lang="${current().speech}">${esc(better)}</p>
-    ${fix.pinyin ? `<p class="pinyin">${esc(fix.pinyin)}</p>` : ""}<p class="small">${esc(fix.why)}</p>${tries}
-    <div class="links"><button data-do="hearFix" data-arg="${index}">Hear it</button>${voice.canListen ? `<button data-do="tryFix" data-arg="${index}">Say it</button>` : ""}</div></div>`;
+  return `<div class="fix"><p class="better" lang="${current().speech}">${amended(fix.said, fix.better)}</p>
+    ${fix.pinyin ? `<p class="pinyin">${esc(fix.pinyin)}</p>` : ""}
+    <div class="links"><span>${esc(fix.why)}</span><button data-do="hearFix" data-arg="${index}">Hear it</button>${voice.canListen ? `<button data-do="tryFix" data-arg="${index}">Say it</button>` : ""}</div>${tries}</div>`;
 }
 
 function controls() {
   const t = talk;
   const busy = t.mood === "thinking";
   const on = t.mood === "listening";
-  const last = t.lines.at(-1);
+  const off = busy ? "disabled" : "";
+  const newest = t.lines.findLastIndex((x) => x.who !== "me" && x.ready);
   const status = on ? t.partial || "Listening" : busy ? `${t.scene.person?.name ?? current().tutor} is thinking` : t.done ? "You did it. Carry on, or press End for your recap." : "";
   return `
-    ${t.problem ? `<div class="row"><p class="problem grow">${esc(t.problem)}</p><button class="quiet" data-do="retry">Try again</button></div>` : ""}
-    ${t.showHint && last?.hint ? `<div class="hint"><p lang="${current().speech}"><b>${esc(last.hint.text)}</b></p>${last.hint.pinyin ? `<p class="pinyin">${esc(last.hint.pinyin)}</p>` : ""}<p class="small">${esc(last.hint.meaning)}</p></div>` : ""}
-    <p class="live" id="live">${esc(status)}</p><div class="spectrum ${on ? "on" : ""}"></div>
-    <div class="keys"><button class="quiet" data-do="hint" ${last?.hint && !busy ? "" : "disabled"}>Help me</button>
-      ${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="mic" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${MIC}</button>` : "<span></span>"}
-      <form class="type" data-submit="type"><input id="typed" name="typed" aria-label="Type your answer" placeholder="Or type" autocomplete="off" lang="${current().speech}" ${busy ? "disabled" : ""}><button class="quiet" ${busy ? "disabled" : ""}>Send</button></form></div>`;
+    ${t.problem ? `<div class="row"><p class="problem">${esc(t.problem)}</p><button class="quiet" data-do="retry">Try again</button></div>` : ""}
+    <p class="live ${on && t.partial ? "words" : ""}" id="live">${esc(status)}</p>
+    <div class="keys"><div class="left"><button data-do="hint" aria-expanded="${t.showHint}" ${t.lines.at(-1)?.hint && !busy ? "" : "disabled"}>Help me</button>${again(newest, newest < 0 || on ? "disabled" : "")}</div>
+      ${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="mic" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${off}>${MIC}</button>` : "<span></span>"}
+      <div class="right">${t.typing || !voice.canListen ? `<form class="type" data-submit="type"><input id="typed" name="typed" aria-label="Type your answer" placeholder="Type your answer" autocomplete="off" lang="${current().speech}" ${off}><button class="quiet" ${off}>Send</button></form>` : `<button data-do="typing">Type instead</button>`}</div></div>`;
 }
 
 function recapScreen() {
   const r = recap.result;
-  const inside = recap.busy
-    ? `<h1>Writing your recap</h1><p class="soft">${current().tutor} is going over the conversation.</p>`
-    : recap.error
-      ? `<h1>No recap yet</h1><p class="problem">${esc(recap.error)}</p><button class="primary" data-do="finishRecap">Try again</button><button class="quiet" data-do="go" data-arg="home">Later</button>`
-      : `<h1>Well said</h1><p>${esc(r.summary)}</p><p><b>Went well:</b> ${esc(r.went_well)}</p>
-        ${r.memory ? `<p><b>What ${esc(recap.person.name)} will remember:</b> ${esc(toYou(r.memory))}</p>` : ""}
-        <div><h2>Next time</h2><p>${esc(r.next_focus)}</p></div>
-        ${r.cards.length ? `<div><h2>New cards</h2><ul>${r.cards.map((c) => `<li><b lang="${current().speech}">${esc(c.front)}</b> ${c.pinyin ? `<span class="pinyin">${esc(c.pinyin)}</span>` : ""}<br>${esc(c.back)}</li>`).join("")}</ul></div>` : ""}
-        <button class="primary" data-do="go" data-arg="home">Done</button>`;
-  return `${nav()}<div class="page">${stage(recap.busy ? "thinking" : "idle", recap.error ? "broken" : "proud")}<div class="body">${inside}</div></div>`;
+  const top = nav(`<span>${current().name}</span>`);
+  if (recap.busy) return `${top}${poster("Writing your recap", stage("thinking"), `<p class="soft">${current().tutor} is going over the conversation.</p>`)}`;
+  if (recap.error) return `${top}${poster("No recap yet", stage("idle", "broken"), `<p class="problem">${esc(recap.error)}</p><div class="row"><button class="primary" data-do="finishRecap">Try again</button><button class="quiet" data-do="go" data-arg="home">Later</button></div>`)}`;
+  return `${top}${poster("Well said", stage("idle", "proud"), `<div class="recap">
+    <div><h2>Went well</h2><p>${esc(r.went_well)}</p><p class="soft">${esc(r.summary)}</p></div>
+    <div><h2>Next time</h2><p>${esc(r.next_focus)}</p>${r.memory ? `<p class="soft">What ${esc(recap.person.name)} will remember: ${esc(toYou(r.memory))}</p>` : ""}</div>
+    ${r.cards.length ? `<div><h2>New cards</h2><ul>${r.cards.map((c) => `<li><b lang="${current().speech}">${esc(c.front)}</b> ${c.pinyin ? `<span class="pinyin">${esc(c.pinyin)}</span>` : ""} <span class="soft">${esc(c.back)}</span></li>`).join("")}</ul></div>` : ""}</div>
+    <button class="primary" data-do="go" data-arg="home">Done</button>`)}`;
 }
 
 function practiseScreen() {
-  return `${header(`<button class="quiet" data-do="go" data-arg="home">Back</button>`)}<div class="page">${stage(drill.mood, drill.face)}<div class="body" id="drill">${practising()}</div></div>`;
+  return `${back()}<div class="card-page">${stage(drill.mood, drill.face)}<div class="body" id="drill">${practising()}</div></div>`;
 }
 
 function practising() {
@@ -275,9 +361,9 @@ function practising() {
     ? `<h1>No exercises yet</h1><p class="problem">${esc(d.error)}</p><button class="primary" data-do="moreExercises">Try again</button>`
     : `<h1>Writing your exercises</h1><p class="soft">New sentences that need the same point.</p>`;
   const task = item.english === undefined
-    ? `<p class="tag">You said</p><p class="said ask" lang="${speech}">${blur(d.mistake.said, d.mistake.better)}</p><h2>Say it right</h2>`
+    ? `<p class="tag">You said. Now say it right.</p><p class="ask" lang="${speech}">${blur(d.mistake.said, d.mistake.better)}</p>`
     : `<p class="tag">Say in ${current().name}</p><h1 class="ask">${esc(item.english)}</h1>`;
-  return `<p class="soft">${esc(d.mistake.pattern)}<span class="tag">${d.written ? `${d.at + 1} of ${d.items.length}` : `Sentence ${d.at + 1}`}</span></p>
+  return `<p class="soft">${esc(d.mistake.pattern)}, <span>${d.written ? `${d.at + 1} of ${d.items.length}` : `sentence ${d.at + 1}`}</span></p>
     ${d.verdict && item.english === undefined ? "" : `<div class="stack">${task}</div>`}${d.verdict ? verdict(d) : answering(d)}`;
 }
 
@@ -286,17 +372,15 @@ function answering(d) {
   const busy = d.mood === "thinking";
   return `${d.problem ? `<p class="problem">${esc(d.problem)}</p>` : ""}
     <p class="live" id="live">${esc(on ? d.partial || "Listening" : busy ? "Checking" : "")}</p>
-    <div class="row wide">${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="sayExercise" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${MIC}</button>` : ""}
-      <form class="type" data-submit="exercise"><input id="exercise" name="exercise" aria-label="Type your answer" placeholder="Or type" autocomplete="off" lang="${current().speech}" value="${esc(d.said ?? "")}" ${busy ? "disabled" : ""}><button class="quiet" ${busy ? "disabled" : ""}>Check</button></form></div>`;
+    <div class="row">${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="sayExercise" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${MIC}</button>` : ""}
+      <form class="type" data-submit="exercise"><input id="exercise" name="exercise" aria-label="Type your answer" placeholder="Or type it" autocomplete="off" lang="${current().speech}" value="${esc(d.said ?? "")}" ${busy ? "disabled" : ""}><button class="quiet" ${busy ? "disabled" : ""}>Check</button></form></div>`;
 }
 
 function verdict({ verdict: v, said }) {
   const { speech } = current();
-  return `<div class="fix"><p class="tag">${v.right ? "Right" : "Out of focus"}</p><p class="said" lang="${speech}">${v.right ? esc(said) : blur(said, v.better)}</p>
-      ${v.right ? "" : `<p class="tag">In focus</p><p class="better" lang="${speech}">${esc(v.better)}</p>`}
-      ${v.pinyin ? `<p class="pinyin">${esc(v.pinyin)}</p>` : ""}${v.why ? `<p class="small">${esc(v.why)}</p>` : ""}
-      <div class="links"><button data-do="hearExercise">Hear it</button>${v.right ? "" : `<button data-do="repeatExercise">Say it again</button>`}</div></div>
-    <button class="primary" id="next" data-do="nextExercise">Next</button>`;
+  return `<div class="fix">${v.right ? `<p class="tag">Right</p>` : ""}<p class="better ask" lang="${speech}">${v.right ? esc(said) : amended(said, v.better)}</p>
+      ${v.pinyin ? `<p class="pinyin">${esc(v.pinyin)}</p>` : ""}${v.why ? `<p>${esc(v.why)}</p>` : ""}</div>
+    <div class="row"><button class="quiet" data-do="hearExercise">Hear it</button>${v.right ? "" : `<button class="quiet" data-do="repeatExercise">Say it again</button>`}<button class="primary" id="next" data-do="nextExercise">Next</button></div>`;
 }
 
 function practised() {
@@ -309,43 +393,43 @@ function practised() {
         ? `Passed ${d.grade.passed} of ${store.PASSES} times. It comes back on ${store.localDay(d.grade.due)}.`
         : "Passed. It counts again on the day it is due.";
   const other = store.dueMistakes(store.lang()).some((m) => m.pattern !== d.mistake.pattern);
-  return `<p class="tag">${esc(d.mistake.pattern)}</p><h1>${d.right} of ${d.items.length} right</h1><p>${result}</p>
+  return `<p class="soft">${esc(d.mistake.pattern)}</p><h1>${d.right} of ${d.items.length} right</h1><p>${result}</p>
     <div class="row"><button class="primary" data-do="useIt">Use it in an encounter</button>
     ${d.passed ? "" : `<button class="quiet" data-do="practiseAgain">Practise again</button>`}${other ? `<button class="quiet" data-do="practise" data-arg="next">Next mistake</button>` : ""}</div>`;
 }
 
 function reviewScreen() {
   const [card] = store.dueCards(store.lang());
-  let inside;
   if (!card) {
     const count = store.lang().cards.length;
-    inside = `<h1>Nothing due</h1><p class="soft">${count ? `All ${count} ${current().name} cards are resting. They come back when it is time.` : "Cards appear here after each conversation."}</p>`;
-  } else {
-    inside = `<div class="card"><p class="front" lang="${current().speech}">${esc(card.front)}</p>
-      ${review?.shown ? `${card.pinyin ? `<p class="pinyin">${esc(card.pinyin)}</p>` : ""}<p>${esc(card.back)}</p><p class="soft" lang="${current().speech}">${esc(card.example)}</p>` : ""}</div>
-      <button class="quiet" data-do="hearCard">Hear it</button>
-      ${review?.shown
-        ? `<div class="row"><button class="quiet grow" data-do="grade" data-arg="no">Again</button><button class="primary grow" data-do="grade" data-arg="yes">I knew it</button></div>`
-        : `<button class="primary" data-do="show">Show meaning</button>`}`;
+    return `${nav()}${poster("Nothing due", stage("idle", review?.face), `<p class="soft">${count ? `All ${count} ${current().name} cards are resting. They come back when it is time.` : "Cards appear here after each conversation."}</p>`)}`;
   }
-  return `${nav()}<div class="page">${stage("idle", review?.face)}<div class="body">${inside}</div></div>${languageBar()}`;
+  const { speech } = current();
+  return `${nav()}<div class="card-page">${stage("idle", review?.face)}<div class="body">
+    <div class="card"><p class="front" lang="${speech}">${esc(card.front)}</p>
+      ${review?.shown ? `${card.pinyin ? `<p class="pinyin">${esc(card.pinyin)}</p>` : ""}<p>${esc(card.back)}</p><p class="soft" lang="${speech}">${esc(card.example)}</p>` : ""}</div>
+    <div class="row"><button class="quiet" data-do="hearCard">Hear it</button>
+      ${review?.shown
+        ? `<button class="quiet" data-do="grade" data-arg="no">Again</button><button class="primary" data-do="grade" data-arg="yes">I knew it</button>`
+        : `<button class="primary" data-do="show">Show meaning</button>`}</div></div></div>`;
 }
 
 function progressScreen() {
   const p = store.lang();
-  return `${nav()}<div class="page"><div class="body wide"><h1>${current().name}</h1>
-    <div class="figures"><p><b>${store.streak()}</b>day streak</p><p><b>${store.minutesSince(p, 7)}</b>minutes this week</p><p><b>${p.cards.filter((c) => c.streak >= 3).length}</b>words settled</p></div>
-    <div class="columns"><div><h2>Keeps going wrong</h2>${p.mistakes.length ? `<ul>${p.mistakes.map((m, i) => `<li><b>${esc(m.pattern)}</b><br><span class="said">${blur(m.said, m.better)}</span><br>${esc(m.better)}<br>${m.passed ? `<span class="soft small">Passed ${m.passed} of ${store.PASSES} times</span><br>` : ""}<button class="link" data-do="practiseThis" data-arg="${i}">Practise this</button></li>`).join("")}</ul>` : `<p class="soft">No recurring mistakes recorded.</p>`}
+  const days = store.streak();
+  return `${nav()}<div class="page"><div class="wide"><h1 class="unseen">${current().name}</h1>
+    <div class="figures"><p><b>${days}</b>${days === 1 ? "day" : "days"} in a row</p><p><b>${store.minutesSince(p, 7)}</b>minutes this week</p><p><b>${p.cards.filter((c) => c.streak >= 3).length}</b>words settled</p>${stage("idle", days ? "proud" : "calm")}</div>
+    <div class="columns"><div><h2>Keeps going wrong</h2>${p.mistakes.length ? `<ul>${p.mistakes.map((m, i) => `<li><b>${esc(m.pattern)}</b><br><span class="amended">${amended(m.said, m.better)}</span><br>${m.passed ? `<span class="soft small">Passed ${m.passed} of ${store.PASSES} times</span><br>` : ""}<button class="link" data-do="practiseThis" data-arg="${i}">Practise this</button></li>`).join("")}</ul>` : `<p class="soft">No recurring mistakes recorded.</p>`}
       ${p.settled.length ? `<h2 class="later">Put right</h2><ul>${p.settled.slice(-10).reverse().map((m) => `<li><b>${esc(m.pattern)}</b> <span class="soft small">${store.localDay(m.at)}</span><br>${esc(m.better)}</li>`).join("")}</ul>` : ""}</div>
     <div><h2>What ${current().tutor} remembers</h2>${p.facts.length ? `<ul>${p.facts.map((f, i) => `<li class="row"><span class="grow">${esc(f)}</span><button class="danger" data-do="forget" data-arg="${i}">Forget</button></li>`).join("")}</ul>` : `<p class="soft">Nothing yet.</p>`}</div>
     <div><h2>People you have met</h2>${p.people.length ? `<ul>${p.people.map((who, i) => `<li><b>${esc(who.name)}</b>, ${esc(who.role)}<br><span class="soft">${esc(toYou(who.met.at(-1).memory))}</span><div class="row"><button class="link" data-do="meetAgain" data-arg="${i}">Meet again</button><button class="danger" data-do="forgetPerson" data-arg="${i}">Forget</button></div></li>`).join("")}</ul>` : `<p class="soft">Nobody yet. Random encounters bring them.</p>`}</div>
-    <div><h2>Conversations</h2>${p.sessions.length ? `<ul>${p.sessions.slice(-10).reverse().map((s) => `<li><b>${esc(s.title)}</b> <span class="soft small">${store.localDay(s.at)}, ${Math.max(1, Math.round(s.minutes))} min</span>${s.summary ? `<br>${esc(s.summary)}` : ""}</li>`).join("")}</ul>` : `<p class="soft">None yet.</p>`}</div></div></div></div>${languageBar()}`;
+    <div><h2>Conversations</h2>${p.sessions.length ? `<ul>${p.sessions.slice(-10).reverse().map((s) => `<li><b>${esc(s.title)}</b> <span class="soft small">${store.localDay(s.at)}, ${Math.max(1, Math.round(s.minutes))} min</span>${s.summary ? `<br>${esc(s.summary)}` : ""}</li>`).join("")}</ul>` : `<p class="soft">None yet.</p>`}</div></div></div></div>`;
 }
 
 function settingsScreen() {
   const s = store.state;
   const p = store.lang();
-  return `${nav()}<div class="page"><div class="body wide"><h1>Settings</h1><div class="columns"><div class="stack">
+  return `${nav()}<div class="page"><div class="wide"><h1>Settings</h1><div class="columns"><div class="stack">
     <label>${current().name} level<select id="setLevel" data-change="level">${p.level ? "" : `<option value="" selected disabled>Not set</option>`}${levelOptions(p.level)}</select></label>
     <label>Why you are learning ${current().name}<input id="setGoal" data-change="goal" maxlength="200" value="${esc(p.goal)}"></label>
     <label>Speaking speed<select id="rate" data-change="rate">${[[0.7, "Slow"], [0.9, "Unhurried"], [1, "Normal"], [1.15, "Fast"]].map(([v, n]) => `<option value="${v}" ${v === s.rate ? "selected" : ""}>${n}</option>`).join("")}</select></label>
@@ -366,7 +450,7 @@ function settingsScreen() {
     <div class="stack"><h2>Your data</h2><p class="small soft">The language model, listening once downloaded, the tutors' own voices and your learning data stay on this PC. Otherwise the browser's speech recognition sends your voice to Google or Microsoft, and its online voices send them the tutor's words.</p>
       <button class="quiet" data-do="backup">Copy a backup</button>
       <form class="stack" data-submit="restore"><label>Restore from a backup<textarea id="backup" name="backup" rows="3" placeholder="Paste the backup text"></textarea></label><button class="quiet">Replace my data with this backup</button></form>
-      <button class="danger" data-do="erase">${eraseArmed ? "Press again to erase everything" : "Erase all learning data"}</button></div></div></div></div></div>${languageBar()}`;
+      <button class="danger" data-do="erase">${eraseArmed ? "Press again to erase everything" : "Erase all learning data"}</button></div></div></div></div></div>`;
 }
 
 const voiceOptions = () => {
@@ -383,6 +467,7 @@ function render() {
   app.innerHTML = SCREENS[view]();
   enliven($("#stage"), store.state.motion);
   if (view === "talk") scrollDown();
+  if (view === "home") showPick($(".picks [aria-pressed=true]"));
 }
 
 const scrollDown = () => {
@@ -412,8 +497,11 @@ function refreshTalk() {
   setStage($("#stage"), talk.mood, talk.face);
   const { scrollTop } = $("#lines");
   const restore = keepTyping("typed", "heard");
-  $("#lines").innerHTML = talk.lines.map(line).join("");
+  $("#talk").dataset.words = amountOfWords();
+  $("#lines").innerHTML = lines();
+  $("#history").textContent = historyLabel();
   $("#aim").innerHTML = aim();
+  $("#hint").innerHTML = hint();
   $("#controls").innerHTML = controls();
   restore();
   if (talk.follow) scrollDown();
@@ -450,6 +538,8 @@ function startTalk(scene, hide = false) {
     partial: "",
     problem: "",
     showHint: false,
+    typing: false, // the answer is typed
+    history: false, // earlier lines are on screen
     done: false,
     hide, // the tutor's words stay hidden until they are answered
     complicatedAt: 0, // the answer that the complication followed
@@ -585,7 +675,7 @@ async function tutorAnswers() {
       refreshTalk();
     }
     await settle(t);
-    if (live(t) && result === "done" && store.state.handsFree && voice.canListen && t.mood === "idle" && !$("#typed").value && document.activeElement !== $("#heard")) listenForAnswer();
+    if (live(t) && result === "done" && store.state.handsFree && voice.canListen && t.mood === "idle" && !$("#typed")?.value && document.activeElement !== $("#heard")) listenForAnswer();
   } catch (error) {
     if (!live(t) || error.name === "AbortError") return;
     voice.stopSpeaking();
@@ -648,7 +738,9 @@ function record(use) {
       if (!live(t)) return;
       t.partial = text;
       const box = $("#live");
-      if (box && text) box.textContent = text;
+      if (!box || !text) return;
+      box.textContent = text;
+      box.classList.add("words");
     },
     onHeard: (text, recording) => {
       if (!live(t)) return;
@@ -940,6 +1032,8 @@ const actions = {
     eraseArmed = false;
     render();
   },
+  pick,
+  step,
   talk: (id) => startTalk(SCENES.find((s) => s.id === id)),
   listening: () => startTalk(SCENES[0], true),
   surprise: () => surprise(),
@@ -988,6 +1082,16 @@ const actions = {
     store.state.translations = !store.state.translations;
     store.save();
     render();
+  },
+  typing: () => {
+    talk.typing = true;
+    refreshTalk();
+    $("#typed")?.focus();
+  },
+  history: () => {
+    talk.history = !talk.history;
+    talk.follow = true;
+    refreshTalk();
   },
   hide: () => {
     // Hiding begins with the next line: this one has been read.
@@ -1174,6 +1278,14 @@ app.addEventListener("focusin", (event) => {
   setMood("idle");
 });
 
+// The arrow keys go through the situations.
+addEventListener("keydown", (event) => {
+  const way = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!way || view !== "home" || !$(".picks") || event.target.closest("input, textarea, select")) return;
+  event.preventDefault();
+  step(way);
+});
+
 /** The space bar works the microphone, except while typing or on a button. */
 addEventListener("keydown", (event) => {
   if (event.code !== "Space" || event.repeat || !["talk", "practise"].includes(view) || !voice.canListen) return;
@@ -1191,5 +1303,5 @@ store.whenSaveFails(() => toast("Trevoci could not save. Check that it is still 
 
 store.load().then(checkSetup, (error) => {
   console.error(error);
-  app.innerHTML = `<div class="body"><h1>Your data could not be read</h1><p>Nothing was changed. The file is data.json, in the Trevoci folder under AppData, Roaming.</p></div>`;
+  app.innerHTML = `<div class="page"><div class="wide"><h1>Your data could not be read</h1><p>Nothing was changed. The file is data.json, in the Trevoci folder under AppData, Roaming.</p></div></div>`;
 });

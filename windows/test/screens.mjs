@@ -83,6 +83,7 @@ assert.equal((await fetch(`${PAGE}/api/delete`, { method: "POST", body: "{}", he
 const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--enable-unsafe-swiftshader"] });
 const problems = [];
 const context = await browser.newContext({ viewport: { width: 1120, height: 740 } });
+context.setDefaultTimeout(12000);
 await context.addInitScript(() => {
   const list = [["zh-CN", "Google 普通话"], ["zh-TW", "Google 國語"], ["it-IT", "Google italiano"], ["it-IT", "Elsa Online (Natural)"], ["fr-FR", "Google français"]].map(([lang, name]) => ({ lang, name }));
   window.spoken = [];
@@ -115,6 +116,16 @@ page.on("console", (m) => m.type() === "error" && !/500|speaking failed|listenin
 page.on("response", (r) => r.status() === 404 && problems.push(r.url()));
 const shot = (name, p = page) => p.screenshot({ path: `${out}/${name}.png` });
 const tap = (name) => page.click(`[data-do="${name}"]`);
+/** Chooses a situation on the first screen and starts it. */
+const begin = async (id, p = page) => {
+  await p.click(`.picks [data-arg="${id}"]`);
+  await p.click("#start");
+};
+const answer = async (text, p = page) => {
+  if (!(await p.locator("#typed").count())) await p.click('[data-do="typing"]');
+  await p.fill("#typed", text);
+  await p.press("#typed", "Enter");
+};
 
 await page.goto(PAGE);
 await page.waitForSelector("text=Download the language model");
@@ -139,21 +150,35 @@ for (const id of ["it", "fr", "zh"]) {
   await shot(`3-home-${id}`);
 }
 
+// The arrows go round the situations, and the orb stays where it is.
+await page.evaluate(() => (window.orb = document.querySelector("#stage")));
+await page.keyboard.press("ArrowLeft");
+assert.equal(await page.textContent("#title"), "Tell what happened");
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("ArrowRight");
+assert.equal(await page.textContent("#title"), "Random encounter");
+await page.click('.start [aria-label="Next situation"]');
+assert.equal(await page.textContent("#title"), "Listening practice");
+await page.click('.picks [data-arg="room"]');
+await page.waitForTimeout(500);
+await shot("3-home-room");
+assert.ok(await page.evaluate(() => orb === document.querySelector("#stage")));
+
 assert.match(await page.textContent(".notice"), /only 20 of the language model's 49 layers/);
 
 failNext = true;
 let releaseReply;
 holdReply = new Promise((resolve) => (releaseReply = resolve));
-await page.click('[data-do="talk"][data-arg="free"]');
+await begin("free");
 await page.waitForSelector("text=out of memory");
 assert.ok(await page.locator("#stage.broken").count());
 await tap("retry");
 // The first sentence is spoken although the reply is only half written.
 await page.waitForSelector("#stage.talking");
 assert.deepEqual(await page.evaluate(() => spoken), [["你好！我刚下班，饿死了。", "Google 普通话"]]);
-assert.equal(await page.locator(".tutor .links").count(), 0);
+assert.equal(await page.locator(".tutor.ready").count(), 0);
 releaseReply();
-await page.waitForSelector(".tutor .links");
+await page.waitForSelector("#lines > .tutor.ready");
 await page.waitForSelector("#stage.talking.happy");
 await page.evaluate(() => utterance.onend());
 await page.waitForFunction(() => spoken.length === 2);
@@ -166,6 +191,8 @@ await page.waitForSelector("#stage.listening");
 await page.evaluate(() => hear("我吃面条", "昨天"));
 await shot("5-listening");
 await page.waitForSelector(".fix", { timeout: 6000 }); // ends by itself after silence
+assert.equal(await page.textContent(".fix .better"), "我昨天吃了面条昨天。");
+assert.equal(await page.textContent(".fix del"), "昨天");
 await page.waitForSelector("#stage.talking");
 while (await page.evaluate(() => document.querySelector("#stage").classList.contains("talking"))) {
   await page.evaluate(() => utterance.onend());
@@ -221,8 +248,8 @@ turn = 0;
 await page.reload();
 await tap("skipVoices");
 await page.click('.languages [data-arg="zh"]');
-await page.click('.scenes [data-arg="order"]');
-await page.waitForSelector(".tutor .links");
+await begin("order");
+await page.waitForSelector("#lines > .tutor.ready");
 const chats = requests.filter((r) => r.format);
 assert.match(chats.at(-1).messages[0].content, /Likes noodles/);
 // The check starts exactly like the turn before it, so the model need not reread.
@@ -233,25 +260,23 @@ assert.ok(requests.every((r) => r.origin === undefined));
 // A random encounter can be exchanged, is played as it was told, and reaches the recap.
 await tap("leave");
 turn = 0;
-await tap("surprise");
+await begin("surprise");
 await page.waitForSelector("text=The Wrong Suitcase");
 await shot("13-encounter");
 await tap("another");
 await page.waitForSelector("text=One <Umbrella>");
 await tap("meet");
-await page.waitForSelector(".tutor .links");
+await page.waitForSelector("#lines > .tutor.ready");
 assert.match(requests.at(-1).messages[0].content, /It pours at the bus stop[\s\S]*a shy student/);
-await page.fill("#typed", "我吃了面条");
-await page.press("#typed", "Enter");
+await answer("我吃了面条");
 await page.waitForSelector("text=面条很好");
 // The first aim is reached early, which brings the complication and not yet the end.
-await page.waitForSelector(".tutor:last-child .links");
+await page.waitForSelector("#lines > .tutor.ready:last-child");
 assert.equal(await page.locator("#stage.proud").count(), 0);
 turn = 1;
-await page.fill("#typed", "我们一起走吧");
-await page.press("#typed", "Enter");
+await answer("我们一起走吧");
 await page.waitForSelector("#aim >> text=Find another way home.");
-await page.waitForFunction(() => document.querySelectorAll(".tutor .links").length === 3);
+await page.waitForFunction(() => document.querySelectorAll(".tutor.ready").length === 3);
 await shot("14-complication");
 const sprung = requests.filter((r) => r.format?.properties.reply).at(-1).messages.at(-1).content;
 assert.match(sprung, /^我们一起走吧\n[\s\S]*The last bus has gone/);
@@ -259,8 +284,7 @@ assert.match(sprung, /^我们一起走吧\n[\s\S]*The last bus has gone/);
 assert.doesNotMatch(requests.at(-1).messages.at(-1).content, /last bus/);
 assert.equal(await page.locator("#stage.proud").count(), 0);
 turn = 1;
-await page.fill("#typed", "我叫出租车");
-await page.press("#typed", "Enter");
+await answer("我叫出租车");
 await page.waitForSelector("#stage.proud"); // now the aim is reached
 await shot("14-aim-reached");
 await tap("leave");
@@ -278,7 +302,7 @@ await shot("17-meet-again");
 assert.match(requests.at(-1).messages[1].content, /What happened before: The learner shared an <umbrella>/);
 turn = 0;
 await tap("meet");
-await page.waitForSelector(".tutor .links");
+await page.waitForSelector("#lines > .tutor.ready");
 assert.match(requests.at(-1).messages[0].content, /met the learner before[\s\S]*promised to call/);
 await tap("leave");
 
@@ -318,7 +342,7 @@ await tap("go");
 
 // In listening practice the words stay hidden until they are written down or answered.
 turn = 0;
-await tap("listening");
+await begin("listening");
 await page.waitForSelector(".heard");
 assert.doesNotMatch(await page.textContent("#lines"), /你好|starving|Nǐ hǎo/);
 await shot("22-listening-hidden");
@@ -327,8 +351,7 @@ await page.press("#heard", "Enter");
 await page.waitForSelector(".dictation");
 assert.deepEqual(await page.locator(".dictation .missed").allTextContents(), ["è", "sǐ", "le"]);
 await shot("23-listening-written");
-await page.fill("#typed", "我吃了面条");
-await page.press("#typed", "Enter");
+await answer("我吃了面条");
 await page.waitForSelector(".unread");
 await page.waitForSelector(".heard");
 assert.match(await page.textContent("#lines"), /你好/);
@@ -366,7 +389,7 @@ await page.waitForSelector("text=Download the tutors' voices");
 await shot("12-voices");
 await tap("downloadVoices");
 await page.click('.languages [data-arg="zh"]');
-await page.click('[data-do="talk"][data-arg="free"]');
+await begin("free");
 await page.waitForSelector("#stage.talking");
 await page.waitForSelector("#stage.idle");
 assert.deepEqual(asked.filter((a) => a.text).map((a) => a.text), ["你好！我刚下班，饿死了。", "你今天吃了什么？"]);
@@ -405,15 +428,15 @@ await tap("downloadHearing");
 await page.waitForSelector(".languages");
 assert.equal(await page.locator(".notice >> text=Download listening").count(), 0);
 turn = 0;
-await page.click('[data-do="talk"][data-arg="free"]');
-await page.waitForSelector(".tutor .links");
+await begin("free");
+await page.waitForSelector("#lines > .tutor.ready");
 await page.keyboard.press("Space");
 await page.waitForSelector("#live >> text=我吃了面条");
 await page.waitForSelector("text=面条很好"); // ends by itself after silence
 assert.equal(heard.length, 4);
 assert.deepEqual([...heardIn], ["zh"]);
 assert.ok(heard.every((size, i) => i === 0 || size > heard[i - 1]), "each recording holds all of the answer so far");
-await page.waitForSelector(".tutor .links");
+await page.waitForSelector("#lines > .tutor.ready");
 
 // The tones are drawn for a correction that is said again, and for a sentence that needed none.
 const toned = [];
@@ -440,7 +463,10 @@ await page.click("text=Compare my tones");
 await page.waitForSelector(".mine + .tones");
 assert.deepEqual(toned, [["我昨天吃了面条。", true], ["我昨天吃了面条", true]]);
 tonesFail = true;
-await page.locator('[data-do="tryFix"]').first().click();
+// The correction is no longer on screen: earlier lines come back when asked for.
+assert.equal(await page.locator('[data-do="tryFix"]').isVisible(), false);
+await tap("history");
+await tap("tryFix");
 await page.waitForSelector("text=The tones could not be read");
 await page.waitForSelector("#stage.idle");
 hearingFails = true;
@@ -459,16 +485,15 @@ const small = await context.newPage();
 await small.setViewportSize({ width: 420, height: 700 });
 await small.emulateMedia({ colorScheme: "dark" });
 await small.goto(PAGE);
-await small.waitForSelector(".scenes");
+await small.waitForSelector(".picks");
 await shot("11-narrow-dark", small);
 // An answer given while the reply is still being written waits for it.
 turn = 0;
 holdReply = new Promise((resolve) => (releaseReply = resolve));
 await small.click('.languages [data-arg="zh"]');
-await small.click('[data-do="talk"][data-arg="free"]');
+await begin("free", small);
 await small.waitForSelector("#stage.talking");
-await small.fill("#typed", "我吃了面条");
-await small.press("#typed", "Enter");
+await answer("我吃了面条", small);
 await small.waitForSelector("#stage.thinking");
 const before = requests.length;
 await small.waitForTimeout(200);
