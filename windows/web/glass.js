@@ -65,37 +65,49 @@ void main() {
 // `stretch` is height against width, `sag` widens the bottom, `lean` tips the top to the
 // right; `two`, `three` and `seven` are the sizes of the waves round the outline. `level`,
 // `light`, `wave` and `speed` belong to the light inside. `bob` bounces `beat` times a second.
-const REST = { stretch: 1, sag: 0, lean: 0, two: 0.01, three: 0.008, seven: 0, level: 0, light: 1, wave: 0.075, speed: 0.6, sway: 0.14, bob: 0.008, beat: 0.3, shake: 0 };
+const REST = { stretch: 1, sag: 0, lean: 0, two: 0.01, three: 0.008, seven: 0, level: 0, light: 1, wave: 0.075, speed: 0.6, sway: 0.14, bob: 0.008, beat: 0.3 };
 const POSES = {
   happy: { level: 0.04, light: 1.08, speed: 0.9, bob: 0.014, beat: 1 },
   amused: { level: 0.05, light: 1.1, speed: 1.7, bob: 0.032, beat: 2.2, wave: 0.12 },
   surprised: { stretch: 1.06, two: 0.002, three: 0.002, level: -0.03, light: 1.15, speed: 1.3 },
   curious: { lean: 0.07, stretch: 1.03, speed: 0.9 },
   sad: { sag: 0.1, stretch: 0.95, level: -0.09, light: 0.75, speed: 0.3, wave: 0.05, bob: 0.004 },
-  worried: { sag: 0.04, level: -0.05, light: 0.9, speed: 1.3, shake: 0.004 },
-  annoyed: { stretch: 0.96, seven: 0.009, level: 0.05, speed: 2.1, wave: 0.12, shake: 0.002 },
+  worried: { sag: 0.04, level: -0.05, light: 0.9, speed: 1.3 },
+  annoyed: { stretch: 0.96, seven: 0.009, level: 0.05, speed: 2.1, wave: 0.12 },
   confused: { lean: -0.06, three: 0.03, sway: 0.4, speed: 0.8 },
   proud: { stretch: 1.04, sag: -0.07, level: 0.07, light: 1.12, speed: 1.1 },
   touched: { sag: -0.05, two: 0.016, level: 0.08, light: 1.1, bob: 0.018, beat: 1.2 },
   wink: { lean: 0.05, level: 0.03, light: 1.05 },
-  broken: { seven: 0.008, three: 0.024, level: -0.1, light: 0.55, speed: 0.4, shake: 0.003 },
+  broken: { seven: 0.008, three: 0.024, level: -0.1, light: 0.55, speed: 0.4 },
 };
 const MOODS = {
+  // At rest the orb only breathes. Whatever it feels, nothing in it is quick.
+  idle: { bob: 0.005, beat: 0.17, sway: 0.1 },
   listening: { ...REST, stretch: 1.035, level: 0.05, wave: 0.11, speed: 1.1, bob: 0.014, beat: 0.7 },
   thinking: { ...REST, two: 0.018, three: 0.024, wave: 0.13, speed: 1.8, sway: 0.5 },
   talking: { bob: 0.008, beat: 0.5, wave: 0.1, speed: 1.1 },
 };
 
-const pose = (mood, face) => ({ ...REST, ...POSES[face], ...MOODS[mood] });
+const CALM = 0.7; // the most speed at rest
 
-const SOONEST = 11.5; // milliseconds between two pictures: all of a 60 or 75 Hz screen, every second one of a faster screen
-const MOST = 640; // pixels across, which the browser enlarges when the orb is bigger
+function pose(mood, face) {
+  const aim = { ...REST, ...POSES[face], ...MOODS[mood] };
+  if (mood === "idle") aim.speed = Math.min(aim.speed, CALM);
+  return aim;
+}
+
+const BEST = 13; // milliseconds between two pictures: a 60 or 75 Hz screen shows every one, a faster screen every second or third
+const MOST = 960; // pixels across
+const WIDER = 1.16; // than the round orb, to leave room for its changes of form
 
 let glass = null; // { canvas, gl, uniforms }, made once and moved from screen to screen
 let broken = false; // no shader on this PC, or the graphics driver took it away
 let box = null; // the stage on screen
 let running = false;
 let last = 0;
+let before = 0; // when the screen was last refreshed, and how long that takes
+let refresh = 1000 / 60;
+let skipped = 0;
 let time = 0;
 let flow = 0;
 let phase = 0;
@@ -104,7 +116,7 @@ let beat = 0;
 let mouth = { shape: "closed", since: 0 };
 let open = 0; // the mouth, smoothed, for the movement of the orb
 let blink = { from: 2, until: 2.1 };
-let gaze = { x: 0, y: 0, atX: 0, atY: 0, next: 1 };
+let gaze = { x: 0, y: 0, atX: 0, atY: 0, next: 0 };
 let seen = ""; // the face that was last on screen
 const now = { ...REST };
 const pace = Object.fromEntries(Object.keys(REST).map((key) => [key, 0]));
@@ -143,6 +155,11 @@ function move(seconds) {
   for (const key of Object.keys(REST)) {
     pace[key] += ((aim[key] - now[key]) * 60 - pace[key] * 11) * seconds;
     now[key] += pace[key] * seconds;
+    // Arrived: without this it would creep on by fractions of a pixel.
+    if (Math.abs(aim[key] - now[key]) < 1e-4 && Math.abs(pace[key]) < 1e-3) {
+      now[key] = aim[key];
+      pace[key] = 0;
+    }
   }
   time += seconds;
   beat += now.beat * 2 * Math.PI * seconds;
@@ -163,17 +180,21 @@ function look(mood, face, seconds) {
     if (seen) blink = { from: time, until: time + 0.09 };
     seen = showing;
   }
-  if (time > blink.until) blink = { from: time + 1.8 + 4.2 * Math.random(), until: 0 };
+  if (time > blink.until) blink = { from: time + 3 + 5 * Math.random(), until: 0 };
   if (!blink.until || blink.until < blink.from) blink.until = blink.from + 0.11;
   const shut = time >= blink.from && !EYES_CLOSED.includes(showing);
 
-  if (time > gaze.next) {
-    const steady = mood === "listening" || Math.random() < 0.45;
-    Object.assign(gaze, { atX: steady ? 0 : 5 * Math.random() - 2.5, atY: steady ? 0 : 3 * Math.random() - 1.5, next: time + 1.2 + 3 * Math.random() });
+  // It glances aside only while it speaks, slowly, and at rest looks straight ahead.
+  if (mood !== "talking") Object.assign(gaze, { atX: 0, atY: 0, next: time + 1 });
+  else if (time > gaze.next) {
+    const steady = gaze.atX !== 0 || Math.random() < 0.4;
+    Object.assign(gaze, { atX: steady ? 0 : 3 * Math.random() - 1.5, atY: steady ? 0 : 1.6 * Math.random() - 0.8, next: time + 2 + 3 * Math.random() });
   }
-  const follow = 1 - Math.exp(-9 * seconds);
-  gaze.x += (gaze.atX - gaze.x) * follow;
-  gaze.y += (gaze.atY - gaze.y) * follow;
+  const follow = 1 - Math.exp(-3.5 * seconds);
+  for (const [at, to] of [["x", "atX"], ["y", "atY"]]) {
+    gaze[at] += (gaze[to] - gaze[at]) * follow;
+    if (Math.abs(gaze[to] - gaze[at]) < 0.01) gaze[at] = gaze[to];
+  }
 
   open += ((mood === "talking" ? openness() : 0) - open) * (1 - Math.exp(-20 * seconds));
   // A shape gives way only when the mouth has clearly left it. Anything shorter is a flicker.
@@ -192,20 +213,22 @@ const pixels = () => box.querySelector(".face");
 
 function draw() {
   const { canvas, gl, uniforms } = glass;
-  const size = Math.max(1, Math.min(MOST, Math.round(canvas.clientWidth * devicePixelRatio)));
-  if (canvas.width !== size) {
+  // One pixel of the picture for each pixel of the screen: an enlarged edge flickers when it moves.
+  const across = canvas.parentNode.clientWidth * WIDER;
+  const size = Math.max(1, Math.min(MOST, Math.round(across * devicePixelRatio)));
+  if (canvas.width !== size || canvas.across !== across) {
+    canvas.across = across;
     canvas.width = canvas.height = size;
+    canvas.style.width = canvas.style.height = `${size === MOST ? across : size / devicePixelRatio}px`;
     gl.viewport(0, 0, size, size);
   }
   // Two rhythms together, so that the bounce does not look like clockwork.
   const bounce = now.bob * (0.7 * Math.sin(beat) + 0.3 * Math.sin(beat * 1.7 + 1)) + 0.028 * open;
-  const shiver = now.shake * (0.6 * Math.sin(time * 23) + 0.4 * Math.sin(time * 34.7));
-  const shape = { stretch: now.stretch + bounce, lean: now.lean + shiver, tilt: now.sway * Math.sin(time * 0.8) - now.lean * 2, level: now.level + bounce * 1.5 };
+  const shape = { stretch: now.stretch + bounce, tilt: now.sway * Math.sin(time * 0.8) - now.lean * 2, level: now.level + bounce * 1.5 };
   for (const [name, place] of Object.entries(uniforms)) gl.uniform1f(place, { ...now, size, flow, phase, ...shape }[name]);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  // The face lies on the glass, so it goes along with it.
-  const drift = gaze.x + 0.5 * Math.sin(time * 0.6) + shape.lean * 12 + shiver * 60;
-  pixels().style.transform = `translate(${drift.toFixed(2)}%, ${(gaze.y - (shape.stretch - 1) * 18 + now.sag * 14).toFixed(2)}%) scale(${(1 / shape.stretch).toFixed(4)}, ${shape.stretch.toFixed(4)})`;
+  // The face follows the pose but not the breathing, so that its crisp pixels stand still at rest.
+  pixels().style.transform = `translate(${(gaze.x + now.lean * 12).toFixed(2)}%, ${(gaze.y - (now.stretch - 1) * 18 + now.sag * 14).toFixed(2)}%) scale(${(1 / now.stretch).toFixed(4)}, ${now.stretch.toFixed(4)})`;
 }
 
 function frame(at) {
@@ -214,7 +237,12 @@ function frame(at) {
     return;
   }
   requestAnimationFrame(frame);
-  if (at - last < SOONEST) return;
+  // Pictures come at an even pace: always after the same number of refreshes.
+  const took = at - before;
+  before = at;
+  if (took > 2 && took < 50) refresh += (took - refresh) * 0.05;
+  if (++skipped < Math.max(1, Math.round(BEST / refresh))) return;
+  skipped = 0;
   const seconds = Math.min(0.05, (at - last) / 1000);
   last = at;
   move(seconds);
@@ -247,11 +275,11 @@ export function enliven(stage, wanted) {
   draw();
   if (running) return;
   running = true;
-  last = performance.now();
+  last = before = performance.now();
   requestAnimationFrame(frame);
 }
 
-/** Gives the orb a push: it jumps when something is right, and shivers when it is not. */
+/** Gives the orb a push: it jumps when something is right, and shrinks aside when it is not. */
 export function nudge(kind) {
   if (kind === "wrong") {
     pace.lean += 1.1;
