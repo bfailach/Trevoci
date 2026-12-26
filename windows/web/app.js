@@ -8,7 +8,7 @@ import * as voice from "./voice.js";
 import { enliven, nudge } from "./glass.js";
 import * as sounds from "./sounds.js";
 import { readTones, tonesView } from "./tones.js";
-import { flag, icon } from "./icons.js";
+import { flag } from "./flags.js";
 import { halves, poster, titleView } from "./poster.js";
 import { mark, setStage, stage } from "./stage.js";
 
@@ -17,6 +17,7 @@ const toastBox = document.getElementById("toast");
 const $ = (selector) => app.querySelector(selector);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+const MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`;
 
 let view = "setup";
 let picked = "free"; // the situation on the first screen
@@ -93,13 +94,13 @@ const languageBar = () => `<div class="languages">${Object.entries(LANGUAGES).ma
 
 /** The top of the main screens. `left` replaces the languages where they cannot be changed. */
 const nav = (left = languageBar()) => header(left, `<nav class="tabs">${[
-  ["home", "talk", "Talk"],
-  ["review", "review", `Review${store.dueCards(store.lang()).length ? ` (${store.dueCards(store.lang()).length})` : ""}`],
-  ["progress", "progress", "Progress"],
-  ["settings", "settings", "Settings"],
-].map(([id, art, label]) => `<button data-do="go" data-arg="${id}" ${view === id ? 'aria-current="page"' : ""}>${icon(art)}${label}</button>`).join("")}</nav>`);
+  ["home", "Talk"],
+  ["review", `Review${store.dueCards(store.lang()).length ? ` (${store.dueCards(store.lang()).length})` : ""}`],
+  ["progress", "Progress"],
+  ["settings", "Settings"],
+].map(([id, label]) => `<button data-do="go" data-arg="${id}" ${view === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>`);
 
-const back = () => header(`<button data-do="go" data-arg="home">${icon("back")}Back</button>`);
+const back = () => header(`<button data-do="go" data-arg="home">Back</button>`);
 
 const isSlow = () => engine?.loaded && engine.layers && engine.layers[0] < engine.layers[1];
 const placed = () => `${engine.layers[0]} of the language model's ${engine.layers[1]} layers`;
@@ -132,22 +133,23 @@ const levelOptions = (chosen) => Object.entries(LEVELS).map(([id, label]) =>
 
 const lacksHearing = () => ownHearing[store.state.current] === "missing";
 
-const arrow = (way, label) => `<button class="arrow" data-do="step" data-arg="${way === "on" ? 1 : -1}" aria-label="${label}">${icon(way)}</button>`;
+const ARROWS = { back: "M20 12H4M10 6l-6 6 6 6", on: "M4 12h16M14 6l6 6-6 6" };
+const arrow = (way, label) => `<button class="arrow" data-do="step" data-arg="${way === "on" ? 1 : -1}" aria-label="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="${ARROWS[way]}"/></svg></button>`;
 
 /** What the first screen offers, one at a time. `start` is the action that begins it. */
 function offers() {
   const [free, ...scenes] = SCENES;
   const l = current();
   return [
-    { id: "free", art: "talk", title: free.title, about: `<span lang="${l.speech}">${l.hello}</span> ${l.tutor} is in ${l.place}, ready for whatever comes up.`, start: "talk", face: "calm" },
-    { id: "surprise", art: "dice", title: "Random encounter", about: "Something unexpected happens to you, and you have to talk your way through it.", start: "surprise", face: "surprised" },
-    { id: "listening", art: "headphones", title: "Listening practice", about: `${l.tutor}'s words stay hidden until you have answered them or written them down.`, start: "listening", face: "curious" },
-    ...scenes.map(({ id, art, title, short, goal }) => ({ id, art, title, short, about: goal, start: "talk", face: "happy" })),
+    { id: "free", title: free.title, about: `<span lang="${l.speech}">${l.hello}</span> ${l.tutor} is in ${l.place}, ready for whatever comes up.`, start: "talk", face: "calm" },
+    { id: "surprise", title: "Random encounter", about: "Something unexpected happens to you, and you have to talk your way through it.", start: "surprise", face: "surprised" },
+    { id: "listening", title: "Listening practice", about: `${l.tutor}'s words stay hidden until you have answered them or written them down.`, start: "listening", face: "curious" },
+    ...scenes.map(({ id, title, short, goal }) => ({ id, title, short, about: goal, start: "talk", face: "happy" })),
   ];
 }
 
 const offer = ({ id, about, start }) => `<p id="about">${about}</p>
-  <div class="start">${arrow("back", "Previous situation")}<button class="primary" id="start" data-do="${start}" data-arg="${id}">${icon("mic")}<span>Start</span></button>${arrow("on", "Next situation")}</div>`;
+  <div class="start">${arrow("back", "Previous situation")}<button class="primary" id="start" data-do="${start}" data-arg="${id}">${MIC}<span>Start</span></button>${arrow("on", "Next situation")}</div>`;
 
 function home() {
   const l = current();
@@ -170,7 +172,7 @@ function home() {
         ${due ? `<button class="link" data-do="go" data-arg="review">${due} ${due === 1 ? "card" : "cards"} to review</button>` : ""}</div>
       <div id="offer">${offer(pick)}</div>
       <div class="focus">${p.focus ? `<p><span class="tag">Next to practise</span>${esc(p.focus)}</p>` : ""}</div></div>
-      <div class="picks">${all.map((o) => `<button data-do="pick" data-arg="${o.id}" aria-pressed="${o === pick}">${icon(o.art)}${o.short ?? o.title}</button>`).join("")}</div>`)}`;
+      <div class="picks">${all.map((o) => `<button data-do="pick" data-arg="${o.id}" aria-pressed="${o === pick}">${o.short ?? o.title}</button>`).join("")}</div>`)}`;
 }
 
 /** Brings a name in the row of situations into view. Moves the row only, never the page. */
@@ -208,7 +210,7 @@ function encounterScreen() {
   const last = scene.person.met.at(-1);
   return `${back()}${poster(scene.title, stage("idle", "curious"), `<div class="offer">
     <div class="due"><p><span class="tag">${last ? `You meet ${esc(scene.person.name)} again` : "Random encounter"}</span>${esc(scene.situation)}</p></div>
-    <div class="start"><button class="primary" data-do="meet">${icon("mic")}Start</button><button class="quiet" data-do="another">${icon("dice")}Another one</button></div>
+    <div class="start"><button class="primary" data-do="meet">${MIC}Start</button><button class="quiet" data-do="another">Another one</button></div>
     <div class="focus"><p><span class="tag">Your aim</span>${esc(scene.goal)}</p>${last ? `<p><span class="tag">Last time</span>${esc(toYou(last.memory))}</p>` : ""}</div></div>`)}`;
 }
 
@@ -290,7 +292,7 @@ function line(item, index) {
     ${item.ready && index < present() ? `<div class="links">${again(index)}</div>` : ""}</div>`;
 }
 
-const again = (index, off = "") => `<button data-do="replay" data-arg="${index}" ${off}>${icon("play")}Play again</button><button data-do="slow" data-arg="${index}" ${off}>${icon("turtle")}Slower</button>`;
+const again = (index, off = "") => `<button data-do="replay" data-arg="${index}" ${off}>Play again</button><button data-do="slow" data-arg="${index}" ${off}>Slower</button>`;
 
 const READING = `<p class="small soft">Reading the tones</p>`;
 
@@ -330,9 +332,9 @@ function controls() {
   return `
     ${t.problem ? `<div class="row"><p class="problem">${esc(t.problem)}</p><button class="quiet" data-do="retry">Try again</button></div>` : ""}
     <p class="live ${on && t.partial ? "words" : ""}" id="live">${esc(status)}</p>
-    <div class="keys"><div class="left"><button data-do="hint" aria-expanded="${t.showHint}" ${t.lines.at(-1)?.hint && !busy ? "" : "disabled"}>${icon("bulb")}Help me</button>${again(newest, newest < 0 || on ? "disabled" : "")}</div>
-      ${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="mic" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${off}>${icon("mic")}</button>` : "<span></span>"}
-      <div class="right">${t.typing || !voice.canListen ? `<form class="type" data-submit="type"><input id="typed" name="typed" aria-label="Type your answer" placeholder="Type your answer" autocomplete="off" lang="${current().speech}" ${off}><button class="quiet" ${off}>Send</button></form>` : `<button data-do="typing">${icon("keyboard")}Type instead</button>`}</div></div>`;
+    <div class="keys"><div class="left"><button data-do="hint" aria-expanded="${t.showHint}" ${t.lines.at(-1)?.hint && !busy ? "" : "disabled"}>Help me</button>${again(newest, newest < 0 || on ? "disabled" : "")}</div>
+      ${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="mic" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${off}>${MIC}</button>` : "<span></span>"}
+      <div class="right">${t.typing || !voice.canListen ? `<form class="type" data-submit="type"><input id="typed" name="typed" aria-label="Type your answer" placeholder="Type your answer" autocomplete="off" lang="${current().speech}" ${off}><button class="quiet" ${off}>Send</button></form>` : `<button data-do="typing">Type instead</button>`}</div></div>`;
 }
 
 function recapScreen() {
@@ -371,7 +373,7 @@ function answering(d) {
   const busy = d.mood === "thinking";
   return `${d.problem ? `<p class="problem">${esc(d.problem)}</p>` : ""}
     <p class="live" id="live">${esc(on ? d.partial || "Listening" : busy ? "Checking" : "")}</p>
-    <div class="row">${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="sayExercise" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${icon("mic")}</button>` : ""}
+    <div class="row">${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="sayExercise" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${MIC}</button>` : ""}
       <form class="type" data-submit="exercise"><input id="exercise" name="exercise" aria-label="Type your answer" placeholder="Or type it" autocomplete="off" lang="${current().speech}" value="${esc(d.said ?? "")}" ${busy ? "disabled" : ""}><button class="quiet" ${busy ? "disabled" : ""}>Check</button></form></div>`;
 }
 

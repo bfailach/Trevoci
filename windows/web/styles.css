@@ -25,15 +25,14 @@ select{appearance:none;padding-right:48px;text-overflow:ellipsis;background:var(
 .primary,.quiet{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:56px;padding:0 28px;border-radius:28px;white-space:nowrap}
 .primary{background:#fff;color:#000;font-weight:600}
 .primary:hover:enabled{background:#dcdde2;color:#000}
+.primary svg{width:24px;height:24px}
 .quiet{border:1px solid var(--edge)}
 .quiet:hover:enabled{border-color:#fff}
 button.primary:focus-visible,button.quiet:focus-visible{border-radius:28px}
 .danger{color:var(--bad)}
 .link,.links button{text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:5px;text-align:left}
-/* Icons and flags are 12 and 18 pixels wide. */
-.icon{flex:none;width:24px;height:24px}
 .flag{flex:none;width:27px;height:19.5px}
-.where,.bar button,.keys .left button,.keys .right>button{display:inline-flex;align-items:center;gap:10px}
+.where,.languages button{display:inline-flex;align-items:center;gap:10px}
 .soft{color:var(--soft)}.small{font-size:15px}
 .tag{display:block;color:var(--soft)}
 .unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -54,7 +53,6 @@ ins{text-decoration:none;font-weight:600;color:#fff}
 .bar button{white-space:nowrap}
 .languages button,.tabs button{color:var(--soft)}
 .languages button:not(:hover,[aria-pressed=true]) .flag{opacity:.55}
-.tabs button{gap:8px}
 .languages [aria-pressed=true],.tabs [aria-current]{color:#fff}
 .notice{padding:0 48px;text-align:center;font-size:15px}
 .notice button{text-decoration:underline;text-underline-offset:4px;padding:0 6px;min-height:32px}
@@ -129,6 +127,7 @@ ins{text-decoration:none;font-weight:600;color:#fff}
 .arrow{width:56px;height:56px;flex:none;border:1px solid var(--edge);border-radius:50%;display:grid;place-items:center}
 .arrow:hover:enabled{border-color:#fff}
 .arrow:focus-visible{border-radius:50%}
+.arrow svg{width:24px;height:24px}
 .due{display:grid;justify-items:start;text-align:left}
 .focus{display:grid;gap:12px;justify-items:end;text-align:right}
 .focus p,.due p{max-width:340px}
@@ -136,7 +135,7 @@ ins{text-decoration:none;font-weight:600;color:#fff}
 .below:not(:has(.picks)) .due{justify-items:end;text-align:right}
 .below:not(:has(.picks)) .focus{justify-items:start;text-align:left}
 .picks{width:100%;display:flex;gap:16px;justify-content:space-between;overflow-x:auto;scrollbar-width:none}
-.picks button{flex:none;display:grid;justify-items:center;gap:8px;padding:4px 0;font-size:clamp(14px,1.25vw,16px);color:var(--soft)}
+.picks button{flex:none;font-size:clamp(14px,1.25vw,16px);color:var(--soft)}
 .picks [aria-pressed=true]{color:#fff;font-weight:600}
 .begin{display:flex;gap:16px;align-items:end;justify-content:center;flex-wrap:wrap;text-align:left}
 .begin label{width:300px}
@@ -193,7 +192,7 @@ progress::-webkit-progress-value{background:#fff}
 .mic{position:relative;flex:none;width:72px;height:72px;border-radius:50%;background:#fff;color:#000;display:grid;place-items:center}
 .mic:hover:enabled{color:#000;background:#dcdde2}
 .mic:focus-visible{border-radius:50%}
-.mic svg{width:36px;height:36px}
+.mic svg{width:30px;height:30px}
 /* A ring of light turns while the tutor listens. */
 .mic.on::before{content:"";position:absolute;inset:-7px;border-radius:50%;background:var(--spectrum);mask:radial-gradient(closest-side,#0000 calc(100% - 4px),#000 calc(100% - 3px));animation:turn 2.4s linear infinite}
 @keyframes turn{to{transform:rotate(1turn)}}
@@ -236,10 +235,7 @@ label.check{display:flex;align-items:center;gap:12px;min-height:44px}
   .bar .left,.bar .right,.languages,.tabs{gap:20px}
   .below,.scene,.lines,.controls,.card-page .body,.wide,.notice{padding-inline:24px}
 }
-@media(min-width:861px) and (max-width:1160px){.tabs .icon{display:none}}
 @media(max-width:860px){
-  .keys .left{gap:18px}
-  .keys .left button{gap:7px}
   .bar{grid-template-columns:minmax(0,1fr);justify-items:center;gap:0;padding-top:8px}
   .logo{display:none}
   .bar .left:empty{display:none}

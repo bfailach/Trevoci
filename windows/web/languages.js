@@ -44,12 +44,12 @@ export const LANGUAGES = {
 
 // `short` is the title in the row of all situations; `goal` is what the learner must achieve; `role` is who the tutor plays.
 export const SCENES = [
-  { id: "free", art: "talk", title: "Just talk", goal: "Have a natural conversation about whatever comes up.", role: "yourself" },
-  { id: "order", art: "cutlery", title: "Order lunch", goal: "Order food and a drink, ask what one dish contains, and pay.", role: "the person serving at a busy lunch counter" },
-  { id: "lost", art: "train", title: "Find the platform", short: "Platform", goal: "Find out which platform the train leaves from and whether it is late.", role: "a station employee" },
-  { id: "room", art: "bed", title: "Fix the hotel room", short: "Hotel room", goal: "Explain one problem with the room and agree on a solution.", role: "the night receptionist of a small hotel" },
-  { id: "neighbour", art: "house", title: "Meet the neighbour", short: "Neighbour", goal: "Introduce yourself, and learn two things about your neighbour.", role: "a neighbour met on the stairs" },
-  { id: "market", art: "basket", title: "Bargain at the market", short: "Market", goal: "Ask the price of something, find it too expensive, and settle on a price.", role: "a market stallholder" },
-  { id: "doctor", art: "cross", title: "At the pharmacy", short: "Pharmacy", goal: "Describe a symptom, say since when, and understand how to take the medicine.", role: "a pharmacist" },
-  { id: "story", art: "clock", title: "Tell what happened", short: "What happened", goal: "Tell the story of something that went wrong last week, from start to finish.", role: "yourself, listening and asking for details" },
+  { id: "free", title: "Just talk", goal: "Have a natural conversation about whatever comes up.", role: "yourself" },
+  { id: "order", title: "Order lunch", goal: "Order food and a drink, ask what one dish contains, and pay.", role: "the person serving at a busy lunch counter" },
+  { id: "lost", title: "Find the platform", short: "Platform", goal: "Find out which platform the train leaves from and whether it is late.", role: "a station employee" },
+  { id: "room", title: "Fix the hotel room", short: "Hotel room", goal: "Explain one problem with the room and agree on a solution.", role: "the night receptionist of a small hotel" },
+  { id: "neighbour", title: "Meet the neighbour", short: "Neighbour", goal: "Introduce yourself, and learn two things about your neighbour.", role: "a neighbour met on the stairs" },
+  { id: "market", title: "Bargain at the market", short: "Market", goal: "Ask the price of something, find it too expensive, and settle on a price.", role: "a market stallholder" },
+  { id: "doctor", title: "At the pharmacy", short: "Pharmacy", goal: "Describe a symptom, say since when, and understand how to take the medicine.", role: "a pharmacist" },
+  { id: "story", title: "Tell what happened", short: "What happened", goal: "Tell the story of something that went wrong last week, from start to finish.", role: "yourself, listening and asking for details" },
 ];

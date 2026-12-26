@@ -118,7 +118,7 @@ in `node/`, which runs the readable code in `app/`:
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
   `microphone.js` and `recorder.js` (recording for the recognition on this PC),
   `store.js` (learning data), `compare.js` (say it again, and what a correction changed),
-  `poster.js` (the large titles), `icons.js` (the icons and flags),
+  `poster.js` (the large titles), `flags.js` (the flags),
   `stage.js` (the orb and its faces), `encounters.js` (what random encounters are made of and
   who returns), `drill.js` (the
   practice of a mistake).
