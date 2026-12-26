@@ -1,92 +1,56 @@
-// Speech in, through the browser's own service or a recognizer that
-// runs on this PC, and speech out, through the
-// browser's natural voices or, failing those, voices that run on this PC.
+// Speech in, through the recognizers that run on this PC, and speech out, through
+// the tutors' own voices or, failing those, the voices installed in Windows.
 
 import { LANGUAGES } from "./languages.js";
 import { takeDown, writeDown } from "./microphone.js";
-
-const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-export const canListen = Boolean(Recognition);
-
 
 const ERRORS = {
   "no-speech": "I heard nothing. Try again.",
   "audio-capture": "No microphone was found. Check it in Windows Settings, Sound.",
   "in-use": "Another program is using the microphone. Close it and try again.",
-  "failed-here": "Listening on this PC failed. Close Trevoci, wait a minute and start it again. You can still type.",
-  "not-allowed": "Trevoci may not use the microphone. Click the icon at the left of the address or title bar and allow it.",
-  "service-not-allowed": "This browser does not recognize speech here. Choose the other browser in Settings.",
-  network: "The browser's speech recognition needs the internet. You can still type.",
-  "language-not-supported": "This browser does not recognize this language. Choose the other browser in Settings.",
+  "failed-here": "Listening on this PC failed. Close Orbish, wait a minute and start it again. You can still type.",
+  "not-allowed": "Orbish may not use the microphone. In Windows Settings, Privacy & security, Microphone, let desktop apps use it.",
 };
 
 let session = null; // { stop, abort } while listening
 let here = {}; // "ready" for each language that is recognized on this PC
 export const useOwnHearing = (states) => (here = states);
-const hearsHere = (id) => here[id] === "ready";
+export const canListen = (id) => here[id] === "ready";
 
 /** How the last attempt to listen ended, for the performance report. */
 export let lastListening = "";
 
-/** Loads the recognizer on this PC ahead of the first answer, if it is the one in use. */
+/** Loads the recognizer ahead of the first answer, if it has been downloaded. */
 export function prepareListening(id) {
-  if (hearsHere(id)) writeDown(id, new Blob()).catch((error) => console.warn(error));
+  if (canListen(id)) writeDown(id, new Blob()).catch((error) => console.warn(error));
 }
 
 /**
  * Records one utterance, which ends `pause` milliseconds after the last word.
  * handlers: onListening, onPartial(text), onHeard(text, recording), onError(message).
- * Only a recognizer on this PC gives the recording.
  */
 export function listen(id, pause, handlers) {
   stopSpeaking();
   cancelListening();
-  const [name, start] = hearsHere(id) ? ["on this PC", listenHere] : ["by the browser", listenInBrowser];
   const mine = {};
   const ifMine = (act) => (value) => session === mine && act(value);
   session = mine;
-  start(id, pause, mine, {
+  takeAnswer(id, pause, mine, {
     onListening: ifMine(handlers.onListening),
     onPartial: ifMine(handlers.onPartial),
     onEnd: (heard, problem, recording) => {
       if (session !== mine) return;
       session = null;
-      lastListening = `${id}, ${name}: ${heard ? "understood" : problem}`;
+      lastListening = `${id}: ${heard ? "understood" : problem}`;
       if (heard) handlers.onHeard(heard, recording);
       else handlers.onError(ERRORS[problem] ?? `Speech recognition stopped (${problem}). Try again.`);
     },
   });
 }
 
-function listenInBrowser(id, pause, mine, { onListening, onPartial, onEnd }) {
-  const recognition = new Recognition();
-  mine.stop = () => recognition.stop();
-  mine.abort = () => recognition.abort();
-  let heard = "";
-  let problem = "no-speech";
-  let ending;
-
-  recognition.lang = LANGUAGES[id].speech;
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.onstart = onListening;
-  recognition.onresult = (event) => {
-    heard = Array.from(event.results, (r) => r[0].transcript.trim()).join(id === "zh" ? "" : " ").trim();
-    onPartial(heard);
-    clearTimeout(ending);
-    ending = setTimeout(() => recognition.stop(), pause);
-  };
-  recognition.onerror = (event) => (problem = event.error);
-  recognition.onend = () => {
-    clearTimeout(ending);
-    onEnd(heard, problem);
-  };
-  recognition.start();
-}
-
 const MICROPHONE = { NotAllowedError: "not-allowed", NotFoundError: "audio-capture", NotReadableError: "in-use" };
 
-function listenHere(id, pause, mine, { onListening, onPartial, onEnd }) {
+function takeAnswer(id, pause, mine, { onListening, onPartial, onEnd }) {
   const cancel = new AbortController();
   const finish = new AbortController();
   mine.stop = () => finish.abort();
@@ -114,41 +78,20 @@ export const isListening = () => session !== null;
 
 const normal = (tag) => tag.replace("_", "-").toLowerCase();
 
-// Edge's "Natural" voices sound the most human. They run on Microsoft's servers,
-// free and without a key. These suit the tutors best, in this order.
-const isNatural = (v) => /natural/i.test(v.name) && !/undefined/i.test(v.name);
-const SUITED = { it: ["Isabella", "Elsa"], fr: ["Remy", "Henri"], zh: ["Xiaoxiao", "Xiaoyi"] };
-
-/** The name of the tutors' voices that run on this PC. */
+/** What stands for the tutors' voices on this PC in the saved settings: the app's first name. */
 export const OWN = "Trevoci";
 let own = false;
 export const useOwnVoices = (ready) => (own = ready);
 
-function browserVoices(id) {
-  const suited = (v) => (SUITED[id].findIndex((name) => v.name.includes(name)) + 1 || 9);
-  const rank = (v) => (isNatural(v) ? suited(v) : /google/i.test(v.name) ? 10 : 11);
-  return speechSynthesis
-    .getVoices()
-    .filter((v) => normal(v.lang ?? "") === normal(LANGUAGES[id].speech) && !/undefined/i.test(v.name))
-    .sort((a, b) => rank(a) - rank(b));
-}
+const windowsVoices = (id) => speechSynthesis.getVoices().filter((v) => normal(v.lang ?? "") === normal(LANGUAGES[id].speech));
 
 /** The names of the voices for a language, best first. */
-export function voiceNames(id) {
-  const all = browserVoices(id);
-  return [...all.filter(isNatural).map((v) => v.name), ...(own ? [OWN] : []), ...all.filter((v) => !isNatural(v)).map((v) => v.name)];
-}
+export const voiceNames = (id) => [...(own ? [OWN] : []), ...windowsVoices(id).map((v) => v.name)];
 
-/** Whether this browser has a natural voice for every language. */
-export async function hasNaturalVoices() {
-  await loaded;
-  return Object.keys(LANGUAGES).every((id) => browserVoices(id).some(isNatural));
-}
-
-/** Calls back whenever the browser's list of voices changes; it loads late. */
+/** Calls back whenever the list of voices changes; it loads late. */
 export const onVoices = (update) => speechSynthesis.addEventListener("voiceschanged", update);
 
-// A browser's first list is always empty: asking for it is what loads the voices.
+// The first list is always empty: asking for it is what loads the voices.
 const LOADING = 3000;
 const loaded = new Promise((resolve) => {
   if (speechSynthesis.getVoices().length) return resolve();
@@ -185,7 +128,7 @@ export function phrases(text, complete = true) {
   return parts;
 }
 
-// How long a browser voice's utterance may be, in letters. Longer ones are cut off by some voices.
+// How long an utterance of a Windows voice may be, in letters. Longer ones are cut off by some voices.
 const LONGEST = 180;
 
 /** How many parts from `from` on fit into one utterance. Spoken together they have no gaps between them. */
@@ -223,8 +166,8 @@ export function loudness(file, player) {
 }
 
 /**
- * A browser voice does not give its sound, but the natural ones tell when each
- * word begins. Until the first word is told, the mouth moves in a likely rhythm.
+ * A Windows voice does not give its sound, but may tell when each word begins.
+ * Until the first word is told, the mouth moves in a likely rhythm.
  */
 function rhythm(rate) {
   const began = performance.now();
@@ -322,12 +265,11 @@ export function startSpeaking(id, { rate, voiceName, onStart = () => {} }) {
         if (names[0] === OWN) await playHere(part, id, rate, signal, starts, parts[i + 1]);
         else {
           count = together(parts, i);
-          await playInBrowser(parts.slice(i, i + count).join(""), browserVoices(id).find((v) => v.name === names[0]), rate, starts);
+          await playInWindows(parts.slice(i, i + count).join(""), windowsVoices(id).find((v) => v.name === names[0]), rate, starts);
         }
         i += count;
       } catch (error) {
         if (turn !== mine) return "stopped";
-        // An online voice fails without the internet, so carry on with the next.
         console.warn(names[0], error);
         names.shift();
         if (!names.length) return "failed";
@@ -338,10 +280,10 @@ export function startSpeaking(id, { rate, voiceName, onStart = () => {} }) {
   return { update, result: run() };
 }
 
-// How long a browser voice may take before it makes a sound.
+// How long a Windows voice may take before it makes a sound.
 const PATIENCE = 6000;
 
-const playInBrowser = (text, voice, rate, onPlaying) =>
+const playInWindows = (text, voice, rate, onPlaying) =>
   new Promise((resolve, reject) => {
     const u = new SpeechSynthesisUtterance(text);
     u.voice = voice;
@@ -366,12 +308,12 @@ const playInBrowser = (text, voice, rate, onPlaying) =>
     u.onend = over(resolve);
     u.onerror = over((event) => reject(new Error(event?.error ?? "the voice failed")));
     silence = over(resolve);
-    playInBrowser.current = u; // Chrome forgets utterances that nothing refers to
+    playInWindows.current = u; // the engine forgets utterances that nothing refers to
     speechSynthesis.speak(u);
   });
 
 const askHere = (body, signal) =>
-  fetch("/speak", { method: "POST", headers: { "content-type": "application/json", "x-trevoci": "1" }, body: JSON.stringify(body), signal });
+  fetch("/speak", { method: "POST", headers: { "content-type": "application/json", "x-orbish": "1" }, body: JSON.stringify(body), signal });
 
 let ahead = null; // { key, sound }: the next part, prepared while this one plays
 

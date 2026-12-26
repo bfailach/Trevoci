@@ -8,7 +8,7 @@ const LONGEST = 60_000;
 
 /** Sends a recording, as 16-bit samples. An empty one only loads the recognizer. */
 export async function writeDown(language, recording, signal) {
-  const response = await fetch(`/hear?language=${language}`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-trevoci": "1" }, body: recording, signal });
+  const response = await fetch(`/hear?language=${language}`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-orbish": "1" }, body: recording, signal });
   if (!response.ok) throw new Error(`listening failed: ${response.status}`);
   return response.json();
 }

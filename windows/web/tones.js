@@ -1,7 +1,7 @@
 // The tones of a Chinese sentence: asks the program on this PC for the pitch in
 // a recording, and draws it beside the tutor's.
 
-const HEADERS = { "content-type": "application/octet-stream", "x-trevoci": "1" };
+const HEADERS = { "content-type": "application/octet-stream", "x-orbish": "1" };
 
 /** Follows the pitch of a recording of a known sentence. */
 export async function readTones(recording, sentence, signal) {
@@ -37,4 +37,4 @@ const cell = (s) => `<li><svg viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true
 /** The curves of every syllable, for the learner to compare. `tutor` is the name to give the other line. */
 export const tonesView = ({ syllables, spoken }, tutor) => `<div class="tones"><p class="tag">Tones</p>
   <ol>${syllables.map(cell).join("")}</ol>
-  <p class="small soft">Solid line: your voice. ${spoken ? `Dashed line: ${esc(tutor)}.` : `To see ${esc(tutor)}'s line beside it, download the tutors' own voices in Settings.`} Trevoci only draws the pitch. It does not judge it.</p></div>`;
+  <p class="small soft">Solid line: your voice. ${spoken ? `Dashed line: ${esc(tutor)}.` : `To see ${esc(tutor)}'s line beside it, download the tutors' own voices in Settings.`} Orbish only draws the pitch. It does not judge it.</p></div>`;

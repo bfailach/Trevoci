@@ -123,7 +123,7 @@ const engines = {};
 
 const engineFor = (language) =>
   (engines[language] ??= speech.OfflineTts.createAsync({
-    // Leave half of the processor for the browser and the language model.
+    // Leave half of the processor for the window and the language model.
     model: { ...TUTORS[language].model, numThreads: Math.min(Math.max(cpus().length >> 1, 1), 8), provider: "cpu" },
     maxNumSentences: 1,
     ruleFsts: TUTORS[language].rules ?? "",

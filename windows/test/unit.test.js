@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as store from "../web/store.js";
-import { caught, compare, sameWords } from "../web/compare.js";
+import { amend, caught, compare, sameWords } from "../web/compare.js";
+import { halves, letters } from "../web/poster.js";
 import { complicationNote, partialField, recent, systemPrompt } from "../web/tutor.js";
 import { FEELINGS, mark, stage } from "../web/stage.js";
 import { SCENES } from "../web/languages.js";
@@ -10,10 +11,9 @@ import { addExercises, isOver, isPassed, newDrill, nextExercise, setVerdict } fr
 import { wav } from "../voices.mjs";
 import { placement } from "../placement.mjs";
 
-// voice.js asks the browser for its voices as soon as it is loaded.
-globalThis.window = {};
+// voice.js asks for the voices in Windows as soon as it is loaded.
 globalThis.speechSynthesis = Object.assign(new EventTarget(), {
-  getVoices: () => [["it-IT", "Google italiano"], ["it-IT", "Microsoft undefined Online (Natural) - undefined"], ["it-IT", "Microsoft Elsa Online (Natural) - Italian (Italy)"], ["it-IT", "Microsoft Isabella Online (Natural) - Italian (Italy)"]].map(([lang, name]) => ({ lang, name })),
+  getVoices: () => [["fr-FR", "Microsoft Hortense"], ["it_IT", "Microsoft Elsa"]].map(([lang, name]) => ({ lang, name })),
 });
 const voice = await import("../web/voice.js");
 
@@ -42,6 +42,22 @@ test("only the words that a correction changes are out of focus", () => {
   assert.equal(off("Un café, un thé", "Un café, du thé", "fr"), "Un café, [un] thé");
   assert.equal(off("我吃面条昨天", "我昨天吃面条", "zh"), "我吃面条[昨天]");
   assert.equal(off("我买苹果", "我买了苹果", "zh"), "我买苹果");
+});
+
+test("a correction is one line, with the mistake before what replaces it", () => {
+  const show = (...args) => amend(...args)?.map(({ kind, text }) => ({ out: `[-${text}]`, in: `[+${text}]`, kept: text })[kind]).join("");
+  assert.equal(show("Ieri ho andato al mercato.", "Ieri sono andato al mercato.", "it"), "Ieri [-ho] [+sono] andato al mercato.");
+  assert.equal(show("je vais au marché demain matin", "Demain, je vais au marché.", "fr"), "[+Demain], je vais au marché [-demain matin].");
+  assert.equal(show("我吃面条昨天", "我昨天吃了面条。", "zh"), "我[+昨天]吃[+了]面条[-昨天]。");
+  assert.equal(show("ciao", "Ieri sono andato al mercato.", "it"), undefined);
+});
+
+test("a title is cut into halves that stand on both sides of the orb", () => {
+  assert.deepEqual(halves("Order lunch"), ["Order", "lunch"]);
+  assert.deepEqual(halves("Bargain at the market"), ["Bargain at", "the market"]);
+  assert.deepEqual(halves("Downloading"), ["Downloading", ""]);
+  assert.equal(letters("lunch"), 5);
+  assert.equal(letters("the market"), 6);
 });
 
 test("punctuation, capitals and accents are not mistakes, words are", () => {
@@ -173,9 +189,9 @@ test("a damaged backup changes nothing", () => {
   assert.equal(store.exportData(), before);
 });
 
-test("natural voices come first, then the tutor's own", () => {
+test("the tutor's own voice comes first, then those in Windows", () => {
   voice.useOwnVoices(true);
-  assert.deepEqual(voice.voiceNames("it").map((name) => name.split(" ")[1] ?? name), ["Isabella", "Elsa", voice.OWN, "italiano"]);
+  assert.deepEqual(voice.voiceNames("it"), [voice.OWN, "Microsoft Elsa"]);
 });
 
 test("sentences that are known are spoken together, up to a length that every voice manages", () => {

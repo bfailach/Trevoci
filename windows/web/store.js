@@ -31,7 +31,6 @@ const empty = () => ({
   sounds: true, // for right and wrong answers
   motion: true, // the light and outline of the orb
   pause: 1500, // milliseconds of silence that end an answer
-  browser: "edge", // where the program opens its window
   translations: true,
   voices: {}, // chosen voice name by language
   languages: Object.fromEntries(Object.keys(LANGUAGES).map((id) => [id, emptyLanguage()])),
@@ -63,7 +62,7 @@ let saving = Promise.resolve();
 export function save() {
   const body = JSON.stringify(state);
   saving = saving
-    .then(() => fetch("/data", { method: "PUT", headers: { "x-trevoci": "1" }, body }))
+    .then(() => fetch("/data", { method: "PUT", headers: { "x-orbish": "1" }, body }))
     .then((response) => {
       if (!response.ok) throw new Error(`saving failed: ${response.status}`);
     })
@@ -78,7 +77,7 @@ export const exportData = () => JSON.stringify(state);
 
 export function importData(text) {
   const data = JSON.parse(text);
-  if (data?.version !== 1 || !data.languages) throw new Error("not a Trevoci backup");
+  if (data?.version !== 1 || !data.languages) throw new Error("not an Orbish backup");
   state = merge(data);
   save();
 }

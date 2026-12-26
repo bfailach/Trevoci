@@ -54,3 +54,52 @@ export function caught(sentence, pinyin, written, id) {
   const marks = compare(bare(sentence), bare(written), id);
   return units(sentence, id).map(({ show }, i) => ({ text: show, heard: marks[i].heard }));
 }
+
+/**
+ * Puts a sentence and its correction into one line: the correction, with what it
+ * replaces standing before what replaces it. Returns pieces of the kinds "kept",
+ * "out" and "in", or null if the two have too little in common to be read that way.
+ */
+export function amend(said, better, id) {
+  const old = compare(said, better, id);
+  const units = compare(better, said, id);
+  const common = (list) => list.filter((u) => u.heard).map((u) => clean(u.text));
+  const kept = common(units);
+  if (kept.join(" ") !== common(old).join(" ") || kept.length * 3 < units.length) return null;
+
+  const space = id === "zh" ? "" : " ";
+  const out = []; // what goes, by the number of kept units before it
+  let before = 0;
+  for (const { text, heard } of old) {
+    if (heard) before++;
+    else out[before] = out[before] ? out[before] + space + text : text;
+  }
+
+  const pieces = [];
+  const add = (kind, text) => {
+    if (!text) return;
+    if (pieces.at(-1)?.kind === kind) pieces.at(-1).text += text;
+    else pieces.push({ kind, text });
+  };
+  let at = 0;
+  let passed = 0;
+  for (const { text, heard } of units) {
+    const start = better.toLowerCase().indexOf(text.toLowerCase(), at);
+    if (start < 0) return null;
+    add("kept", better.slice(at, start));
+    if (out[passed]) {
+      add("out", out[passed]);
+      add("kept", space);
+      delete out[passed];
+    }
+    at = start + text.length;
+    add(heard ? "kept" : "in", better.slice(start, at));
+    if (heard) passed++;
+  }
+  if (out[passed]) {
+    add("kept", space);
+    add("out", out[passed]);
+  }
+  add("kept", better.slice(at));
+  return pieces;
+}
