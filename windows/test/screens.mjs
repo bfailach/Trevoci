@@ -1,5 +1,5 @@
-// Drives the real program in a browser, with stand-ins for Ollama and for the
-// browser's speech services. Usage: node test/screens.mjs <output folder>
+// Drives the interface and its server in Chromium, with stand-ins for Ollama and
+// for speech. test/window.mjs tests the window. Usage: node test/screens.mjs <output folder>
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -63,7 +63,7 @@ const ollama = createServer(async (request, response) => {
   response.end();
 }).listen(11434, "127.0.0.1");
 
-const launch = (folder) => spawn(process.execPath, ["main.mjs"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, APPDATA: folder, LOCALAPPDATA: folder, ORBISH_NO_WINDOW: "1" } });
+const launch = (folder) => spawn(process.execPath, ["server.mjs"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, APPDATA: folder, LOCALAPPDATA: folder } });
 async function answering() {
   for (let i = 0; i < 50; i++) if (await fetch(`${PAGE}/status`).then(() => true, () => new Promise((r) => setTimeout(r, 100)))) return;
 }
@@ -84,9 +84,10 @@ await new Promise((resolve) => moved.on("exit", resolve));
 const home = mkdtempSync(join(tmpdir(), "orbish-"));
 // The helper model's lines come last, and must not hide that the main one is split.
 mkdirSync(join(home, "Ollama"));
+// Listening counts as downloaded. What it hears is made up below.
+for (const recognizer of ["hearing", "hearing-european"]) mkdirSync(join(home, "Orbish", "voices", recognizer), { recursive: true });
 writeFileSync(join(home, "Ollama", "server.log"), ["srv    load_model: loading model 'x'", "load_tensors: offloaded 20/49 layers to GPU", "load_tensors: offloaded 5/5 layers to GPU"].join("\r\n"));
 const app = launch(home);
-const ended = new Promise((resolve) => app.on("exit", resolve));
 await answering();
 
 // Other websites must not reach the data or the model.
@@ -103,7 +104,7 @@ const problems = [];
 const context = await browser.newContext({ viewport: { width: 1120, height: 740 } });
 context.setDefaultTimeout(12000);
 await context.addInitScript(() => {
-  const list = [["zh-CN", "Google 普通话"], ["zh-TW", "Google 國語"], ["it-IT", "Google italiano"], ["it-IT", "Elsa Online (Natural)"], ["fr-FR", "Google français"]].map(([lang, name]) => ({ lang, name }));
+  const list = [["zh-CN", "Microsoft Huihui"], ["zh-TW", "Microsoft Hanhan"], ["it-IT", "Microsoft Elsa"], ["fr-FR", "Microsoft Hortense"]].map(([lang, name]) => ({ lang, name }));
   window.spoken = [];
   // Every sound effect, with what the tutor was doing when it began.
   window.sounded = [];
@@ -120,13 +121,11 @@ await context.addInitScript(() => {
     speak(u) { spoken.push([u.text, u.voice.name]); window.utterance = u; setTimeout(() => u.onstart(), 20); },
   }) });
   window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-  window.webkitSpeechRecognition = window.SpeechRecognition = class {
-    start() { window.recognition = this; setTimeout(() => this.onstart(), 20); }
-    stop() { setTimeout(() => this.onend(), 20); }
-    abort() { setTimeout(() => this.onend(), 20); }
-  };
-  window.hear = (...texts) => recognition.onresult({ results: texts.map((transcript) => [{ transcript }]) });
 });
+await context.grantPermissions(["microphone"]);
+let saying = ""; // what the recognizer hears from now on
+let silence = 0;
+await context.route("**/hear?*", (route) => route.fulfill({ json: route.request().postDataBuffer()?.length ? { text: saying, silence } : { text: "", silence: 0 } }));
 const page = await context.newPage();
 page.on("pageerror", (e) => problems.push(String(e)));
 page.on("console", (m) => m.type() === "error" && !/500|speaking failed|listening failed|reading the tones failed/.test(m.text()) && problems.push(m.text()));
@@ -193,7 +192,7 @@ assert.ok(await page.locator("#stage.broken").count());
 await tap("retry");
 // The first sentence is spoken although the reply is only half written.
 await page.waitForSelector("#stage.talking");
-assert.deepEqual(await page.evaluate(() => spoken), [["你好！我刚下班，饿死了。", "Google 普通话"]]);
+assert.deepEqual(await page.evaluate(() => spoken), [["你好！我刚下班，饿死了。", "Microsoft Huihui"]]);
 assert.equal(await page.locator(".tutor.ready").count(), 0);
 releaseReply();
 await page.waitForSelector("#lines > .tutor.ready");
@@ -206,8 +205,10 @@ await shot("4-talking");
 // The learner interrupts with the space bar and pauses mid-sentence.
 await page.keyboard.press("Space");
 await page.waitForSelector("#stage.listening");
-await page.evaluate(() => hear("我吃面条", "昨天"));
+saying = "我吃面条昨天";
+await page.waitForSelector("#live >> text=我吃面条昨天");
 await shot("5-listening");
+silence = 2000;
 await page.waitForSelector(".fix", { timeout: 6000 }); // ends by itself after silence
 assert.equal(await page.textContent(".fix .better"), "我昨天吃了面条昨天。");
 assert.equal(await page.textContent(".fix del"), "昨天");
@@ -223,7 +224,7 @@ assert.equal(await page.evaluate(() => sounded[0]), "idle");
 
 await tap("tryFix");
 await page.waitForSelector("#stage.listening");
-await page.evaluate(() => { hear("我昨天吃面条"); recognition.stop(); });
+saying = "我昨天吃面条";
 await page.waitForSelector(".unit.missed");
 await page.waitForSelector("#stage.wink");
 assert.equal(await page.textContent(".unit.missed"), "了");
@@ -242,7 +243,7 @@ await page.click('.tabs [data-arg="progress"]');
 await shot("9-progress");
 await page.click('.tabs [data-arg="settings"]');
 await page.click('.languages [data-arg="it"]');
-assert.equal(await page.inputValue("#voice"), "Elsa Online (Natural)");
+assert.equal(await page.inputValue("#voice"), "Microsoft Elsa");
 await page.uncheck("#motion");
 assert.equal(await page.evaluate(() => sounded.some((mood) => mood === "talking" || mood === "listening")), false);
 await page.click('.tabs [data-arg="home"]');
@@ -256,8 +257,6 @@ await tap("report");
 await page.waitForSelector("text=Report copied");
 assert.match(await page.evaluate(() => navigator.clipboard.readText()), /20\/49 layers[\s\S]*offloaded 20\/49/);
 await shot("10-settings");
-await page.locator("#browser").scrollIntoViewIfNeeded();
-await shot("10-settings-more");
 
 const saved = JSON.parse(readFileSync(join(home, "Orbish", "data.json"), "utf8"));
 assert.deepEqual(saved.languages.zh.facts, ["Likes noodles."]);
@@ -334,7 +333,7 @@ await page.waitForSelector(".fix .better");
 await shot("19-practise-wrong");
 await tap("repeatExercise");
 await page.waitForSelector("#stage.listening");
-await page.evaluate(() => { hear("我昨天吃了面条"); recognition.stop(); });
+saying = "我昨天吃了面条";
 await page.waitForSelector(".fix >> text=Right");
 await page.keyboard.press("Enter"); // Next has the focus
 await page.waitForSelector("text=I bought tea yesterday.");
@@ -380,7 +379,7 @@ await page.waitForSelector("text=New cards");
 await page.click('.tabs [data-arg="home"]');
 await shot("24-home");
 
-// The tutors' own voices: offered when missing, then used instead of the browser's.
+// The tutors' own voices: offered when missing, then used instead of those in Windows.
 let voices = "missing";
 const asked = [];
 const wav = Buffer.alloc(44 + 8000);
@@ -388,7 +387,7 @@ wav.write("RIFF"); wav.writeUInt32LE(36 + 8000, 4); wav.write("WAVEfmt ", 8); wa
 [1, 1].forEach((v, i) => wav.writeUInt16LE(v, 20 + 2 * i)); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28);
 wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(8000, 40);
 let voiceFails = false;
-const hearing = { it: "missing", fr: "missing", zh: "missing" };
+const hearing = { it: "ready", fr: "ready", zh: "ready" };
 let hearingFails = false;
 await context.route("**/status", (route) => route.fulfill({ json: { ollama: "running", voices, hearing } }));
 await context.route("**/voices", (route) => {
@@ -411,19 +410,21 @@ await begin("free");
 await page.waitForSelector("#stage.talking");
 await page.waitForSelector("#stage.idle");
 assert.deepEqual(asked.filter((a) => a.text).map((a) => a.text), ["你好！我刚下班，饿死了。", "你今天吃了什么？"]);
-assert.deepEqual(await page.evaluate(() => spoken), []); // the own voice is preferred to one that is not natural
+assert.deepEqual(await page.evaluate(() => spoken), []); // the own voice is preferred
 await page.click('[data-do="replay"]');
 await page.waitForSelector("#stage.talking");
+saying = "";
 await page.keyboard.press("Space");
 await page.waitForSelector("#stage.listening");
-await page.evaluate(() => recognition.abort());
+await page.keyboard.press("Space");
+await page.waitForSelector("#stage.idle");
 voiceFails = true;
 await page.click('[data-do="replay"]');
-await page.waitForFunction(() => spoken.length > 0); // falls back to the browser
+await page.waitForFunction(() => spoken.length > 0); // falls back to Windows
 await tap("leave");
 
 // Speech is recognized on this PC once that is downloaded, from the microphone's own sound.
-await context.grantPermissions(["microphone"]);
+for (const id of Object.keys(hearing)) hearing[id] = "missing";
 await context.route("**/hearing", (route) => {
   const { language } = route.request().postDataJSON();
   for (const id of language === "zh" ? ["zh"] : ["it", "fr"]) hearing[id] = "ready";
@@ -440,8 +441,14 @@ await context.route("**/hear?*", (route) => {
   return route.fulfill({ json: { text: size ? heardText : "", silence: heard.length < 4 ? 100 : 1600 } });
 });
 await page.reload();
-await page.waitForSelector(".notice");
+await page.waitForSelector(".notice >> text=Orbish cannot hear Chinese yet");
 await shot("15-chinese-listening");
+turn = 0;
+await begin("free");
+await page.waitForSelector("#typed"); // without a recognizer there is no microphone to press
+assert.equal(await page.locator(".mic").count(), 0);
+await tap("leave");
+await page.click('.tabs [data-arg="home"]');
 await tap("downloadHearing");
 await page.waitForSelector(".languages");
 assert.equal(await page.locator(".notice >> text=Download listening").count(), 0);
@@ -524,11 +531,6 @@ assert.deepEqual(answered.messages.slice(-2).map((m) => m.role), ["assistant", "
 for (const p of [page, small]) assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
 assert.deepEqual(problems, []);
 await browser.close();
-if (process.env.WAIT_FOR_END) {
-  // With no window left the program unloads its own model and ends.
-  await ended;
-  assert.deepEqual(requests.filter((r) => r.url === "/api/generate").map((r) => [r.model, r.keep_alive]), [["gemma4:12b", 0]]);
-}
 app.kill();
 ollama.close();
 console.log("Screen checks passed");

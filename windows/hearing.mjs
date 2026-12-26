@@ -1,6 +1,6 @@
-// Recognizes speech on this PC, so that it does not depend on the browser's
-// online service. One model finds the speech in a recording, because those that
-// write it down invent words when they are given silence.
+// Recognizes speech on this PC, so that no recording leaves it. One model finds
+// the speech in a recording, because those that write it down invent words when
+// they are given silence.
 
 import { copyFile } from "node:fs/promises";
 import { cpus } from "node:os";

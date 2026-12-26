@@ -11,10 +11,9 @@ import { addExercises, isOver, isPassed, newDrill, nextExercise, setVerdict } fr
 import { wav } from "../voices.mjs";
 import { placement } from "../placement.mjs";
 
-// voice.js asks the browser for its voices as soon as it is loaded.
-globalThis.window = {};
+// voice.js asks for the voices in Windows as soon as it is loaded.
 globalThis.speechSynthesis = Object.assign(new EventTarget(), {
-  getVoices: () => [["it-IT", "Google italiano"], ["it-IT", "Microsoft undefined Online (Natural) - undefined"], ["it-IT", "Microsoft Elsa Online (Natural) - Italian (Italy)"], ["it-IT", "Microsoft Isabella Online (Natural) - Italian (Italy)"]].map(([lang, name]) => ({ lang, name })),
+  getVoices: () => [["fr-FR", "Microsoft Hortense"], ["it_IT", "Microsoft Elsa"]].map(([lang, name]) => ({ lang, name })),
 });
 const voice = await import("../web/voice.js");
 
@@ -190,9 +189,9 @@ test("a damaged backup changes nothing", () => {
   assert.equal(store.exportData(), before);
 });
 
-test("natural voices come first, then the tutor's own", () => {
+test("the tutor's own voice comes first, then those in Windows", () => {
   voice.useOwnVoices(true);
-  assert.deepEqual(voice.voiceNames("it").map((name) => name.split(" ")[1] ?? name), ["Isabella", "Elsa", voice.OWN, "italiano"]);
+  assert.deepEqual(voice.voiceNames("it"), [voice.OWN, "Microsoft Elsa"]);
 });
 
 test("sentences that are known are spoken together, up to a length that every voice manages", () => {

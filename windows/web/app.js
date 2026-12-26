@@ -77,10 +77,10 @@ function setupScreen() {
       <button class="primary" data-do="download">Download ${m.name}</button>`],
     "no-voices": ["Download the tutors' voices", `<p>Nerina, Bastien and Lin Yue speak with voices that run on this PC, about ${VOICES_SIZE}. This happens once, and nothing needs to be installed in Windows.</p>
       <div class="row"><button class="primary" data-do="downloadVoices">Download the voices</button>
-      <button class="quiet" data-do="skipVoices">Use the browser's voices for now</button></div>`],
+      <button class="quiet" data-do="skipVoices">Use the voices in Windows for now</button></div>`],
     "no-hearing": [`Download ${current().name} listening`, `<p>${current().tutor} understands you with a recognizer that runs on this PC, about ${HEARING_SIZE[store.state.current]}.${HEARING_ALSO[store.state.current]} This happens once.</p>
       <div class="row"><button class="primary" data-do="downloadHearing">Download ${current().name} listening</button>
-      <button class="quiet" data-do="checkSetup">Use the browser's recognition for now</button></div>`],
+      <button class="quiet" data-do="checkSetup">Type my answers for now</button></div>`],
     downloading: ["Download under way", `<progress id="progress" max="100" value="${total ? (done / total) * 100 : 0}"></progress><p class="soft" id="amount">${amount(done, total)}</p><p>Keep this window open. If it stops, start it again.</p>`],
   }[state];
   const waits = ["missing", "no-model", "no-voices", "no-hearing"].includes(state);
@@ -131,6 +131,7 @@ async function checkEngine() {
 const levelOptions = (chosen) => Object.entries(LEVELS).map(([id, label]) =>
   `<option value="${id}" ${id === chosen ? "selected" : ""}>${id} · ${label}</option>`).join("");
 
+const canListen = () => voice.canListen(store.state.current);
 const lacksHearing = () => ownHearing[store.state.current] === "missing";
 
 const ARROWS = { back: "M20 12H4M10 6l-6 6 6 6", on: "M4 12h16M14 6l6 6-6 6" };
@@ -164,7 +165,7 @@ function home() {
   const mistakes = store.dueMistakes(p).length;
   const all = offers();
   const pick = all.find((o) => o.id === picked);
-  return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}${lacksHearing() ? `<p class="notice">${l.name} speech is recognized by the online service of the browser, which can fail. <button data-do="downloadHearing">Download listening for this PC, ${HEARING_SIZE[store.state.current]}</button></p>` : ""}
+  return `${nav()}${isSlow() ? `<p class="problem notice">Replies will be slow, because only ${placed()} run on the graphics card. <button data-do="go" data-arg="settings">What to do</button></p>` : ""}${lacksHearing() ? `<p class="notice">Orbish cannot hear ${l.name} yet, so you answer by typing. <button data-do="downloadHearing">Download listening for this PC, ${HEARING_SIZE[store.state.current]}</button></p>` : ""}
     ${poster(pick.title, stage("idle", pick.face), `<div class="offer">
       <div class="due">
         ${p.pending ? `<button class="link" data-do="finishRecap">Write the recap of your last conversation</button>` : ""}
@@ -319,7 +320,7 @@ function correction(fix, index) {
     : "";
   return `<div class="fix"><p class="better" lang="${current().speech}">${amended(fix.said, fix.better)}</p>
     ${fix.pinyin ? `<p class="pinyin">${esc(fix.pinyin)}</p>` : ""}
-    <div class="links"><span>${esc(fix.why)}</span><button data-do="hearFix" data-arg="${index}">Hear it</button>${voice.canListen ? `<button data-do="tryFix" data-arg="${index}">Say it</button>` : ""}</div>${tries}</div>`;
+    <div class="links"><span>${esc(fix.why)}</span><button data-do="hearFix" data-arg="${index}">Hear it</button>${canListen() ? `<button data-do="tryFix" data-arg="${index}">Say it</button>` : ""}</div>${tries}</div>`;
 }
 
 function controls() {
@@ -333,8 +334,8 @@ function controls() {
     ${t.problem ? `<div class="row"><p class="problem">${esc(t.problem)}</p><button class="quiet" data-do="retry">Try again</button></div>` : ""}
     <p class="live ${on && t.partial ? "words" : ""}" id="live">${esc(status)}</p>
     <div class="keys"><div class="left"><button data-do="hint" aria-expanded="${t.showHint}" ${t.lines.at(-1)?.hint && !busy ? "" : "disabled"}>Help me</button>${again(newest, newest < 0 || on ? "disabled" : "")}</div>
-      ${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="mic" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${off}>${MIC}</button>` : "<span></span>"}
-      <div class="right">${t.typing || !voice.canListen ? `<form class="type" data-submit="type"><input id="typed" name="typed" aria-label="Type your answer" placeholder="Type your answer" autocomplete="off" lang="${current().speech}" ${off}><button class="quiet" ${off}>Send</button></form>` : `<button data-do="typing">Type instead</button>`}</div></div>`;
+      ${canListen() ? `<button class="mic ${on ? "on" : ""}" data-do="mic" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${off}>${MIC}</button>` : "<span></span>"}
+      <div class="right">${t.typing || !canListen() ? `<form class="type" data-submit="type"><input id="typed" name="typed" aria-label="Type your answer" placeholder="Type your answer" autocomplete="off" lang="${current().speech}" ${off}><button class="quiet" ${off}>Send</button></form>` : `<button data-do="typing">Type instead</button>`}</div></div>`;
 }
 
 function recapScreen() {
@@ -373,7 +374,7 @@ function answering(d) {
   const busy = d.mood === "thinking";
   return `${d.problem ? `<p class="problem">${esc(d.problem)}</p>` : ""}
     <p class="live" id="live">${esc(on ? d.partial || "Listening" : busy ? "Checking" : "")}</p>
-    <div class="row">${voice.canListen ? `<button class="mic ${on ? "on" : ""}" data-do="sayExercise" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${MIC}</button>` : ""}
+    <div class="row">${canListen() ? `<button class="mic ${on ? "on" : ""}" data-do="sayExercise" aria-label="${on ? "Finish speaking" : "Speak"}" title="Space" ${busy ? "disabled" : ""}>${MIC}</button>` : ""}
       <form class="type" data-submit="exercise"><input id="exercise" name="exercise" aria-label="Type your answer" placeholder="Or type it" autocomplete="off" lang="${current().speech}" value="${esc(d.said ?? "")}" ${busy ? "disabled" : ""}><button class="quiet" ${busy ? "disabled" : ""}>Check</button></form></div>`;
 }
 
@@ -444,11 +445,9 @@ function settingsScreen() {
     ${lacksHearing() ? `<button class="quiet" data-do="downloadHearing">Download ${current().name} listening, ${HEARING_SIZE[store.state.current]}</button>` : ""}
     <label>Language model<select id="model" data-change="model">${Object.entries(MODELS).map(([id, m]) => `<option value="${id}" ${id === s.model ? "selected" : ""}>${m.name} · ${m.note}</option>`).join("")}</select></label>
     </div><div class="stack">
-    <div class="stack"><h2>Browser</h2><p class="small soft">Edge has the most natural voices, and they need the internet. If it does not understand you, download listening for this PC, or use Chrome.</p>
-      <label>Open Orbish in<select id="browser" data-change="browser">${[["edge", "Microsoft Edge"], ["chrome", "Google Chrome"]].map(([v, n]) => `<option value="${v}" ${v === s.browser ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
     <div class="stack"><h2>Performance</h2><p id="engine">${performanceText()}</p>${pace ? `<p class="soft">${paceText()}</p>` : ""}
       <button class="quiet" data-do="report">Copy a performance report</button></div>
-    <div class="stack"><h2>Your data</h2><p class="small soft">The language model, listening once downloaded, the tutors' own voices and your learning data stay on this PC. Otherwise the browser's speech recognition sends your voice to Google or Microsoft, and its online voices send them the tutor's words.</p>
+    <div class="stack"><h2>Your data</h2><p class="small soft">Everything stays on this PC: the language model, your conversations, your voice and your learning data. The internet is only used for downloads.</p>
       <button class="quiet" data-do="backup">Copy a backup</button>
       <form class="stack" data-submit="restore"><label>Restore from a backup<textarea id="backup" name="backup" rows="3" placeholder="Paste the backup text"></textarea></label><button class="quiet">Replace my data with this backup</button></form>
       <button class="danger" data-do="erase">${eraseArmed ? "Press again to erase everything" : "Erase all learning data"}</button></div></div></div></div></div>`;
@@ -676,7 +675,7 @@ async function tutorAnswers() {
       refreshTalk();
     }
     await settle(t);
-    if (live(t) && result === "done" && store.state.handsFree && voice.canListen && t.mood === "idle" && !$("#typed")?.value && document.activeElement !== $("#heard")) listenForAnswer();
+    if (live(t) && result === "done" && store.state.handsFree && canListen() && t.mood === "idle" && !$("#typed")?.value && document.activeElement !== $("#heard")) listenForAnswer();
   } catch (error) {
     if (!live(t) || error.name === "AbortError") return;
     voice.stopSpeaking();
@@ -979,7 +978,7 @@ async function checkSetup() {
   if (state !== "ready") return showSetup(state);
   voice.useOwnVoices(ownVoices === "ready");
   voice.useOwnHearing(ownHearing);
-  if (ownVoices === "missing" && !skipVoices && !(await voice.hasNaturalVoices())) return showSetup("no-voices");
+  if (ownVoices === "missing" && !skipVoices) return showSetup("no-voices");
   prepareSpeech();
   go("home");
   warm(store.state.model).then(checkEngine, (error) => toast(error.message));
@@ -1058,7 +1057,7 @@ const actions = {
     voice.stopSpeaking();
     Object.assign(drill, { verdict: null, said: "", face: "calm" });
     refreshPractice();
-    if (voice.canListen) sayExercise();
+    if (canListen()) sayExercise();
   },
   nextExercise: goOn,
   useIt: () => {
@@ -1153,7 +1152,7 @@ const actions = {
       `Voice: ${voices[id] ?? voice.voiceNames(id)[0] ?? "none"} (${id})`,
       `Listening: ${voice.lastListening || "not used yet"}`,
       paceText() || "No reply measured yet.",
-      `Browser: ${navigator.userAgent}`,
+      `Window: ${navigator.userAgent}`,
       `Processor threads: ${navigator.hardwareConcurrency}`,
       ...(engine?.lines ?? []),
     ];
@@ -1239,13 +1238,6 @@ const changes = {
     prepareVoice();
   },
   pause: (v) => (store.state.pause = Number(v)),
-  browser: (v) => {
-    store.state.browser = v;
-    store.save();
-    fetch("/browser", { method: "POST", headers: { "x-orbish": "1" }, body: JSON.stringify({ browser: v }) })
-      .then(() => toast(`Orbish is opening in ${v === "edge" ? "Edge" : "Chrome"}. You can close this window.`))
-      .catch((error) => console.warn(error));
-  },
   rate: (v) => (store.state.rate = Number(v)),
   handsFree: (_, box) => (store.state.handsFree = box.checked),
   sounds: (_, box) => {
@@ -1289,15 +1281,12 @@ addEventListener("keydown", (event) => {
 
 /** The space bar works the microphone, except while typing or on a button. */
 addEventListener("keydown", (event) => {
-  if (event.code !== "Space" || event.repeat || !["talk", "practise"].includes(view) || !voice.canListen) return;
+  if (event.code !== "Space" || event.repeat || !["talk", "practise"].includes(view) || !canListen()) return;
   if (event.target.closest("input, textarea, select, button")) return;
   event.preventDefault();
   if (view === "practise") sayExercise();
   else if (talk.mood !== "thinking") actions.mic();
 });
-
-// Tells the program that a window is open. It ends when the last one closes.
-new EventSource("/window");
 
 voice.onVoices(() => view === "settings" && !app.contains(document.activeElement) && render());
 store.whenSaveFails(() => toast("Orbish could not save. Check that it is still running and the disk is not full."));
