@@ -1,6 +1,6 @@
 {
-  "name": "trevoci",
-  "version": "0.12.1",
+  "name": "orbish",
+  "version": "0.14.1",
   "private": true,
   "type": "module",
   "engines": {

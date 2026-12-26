@@ -13,8 +13,8 @@ const ERRORS = {
   "no-speech": "I heard nothing. Try again.",
   "audio-capture": "No microphone was found. Check it in Windows Settings, Sound.",
   "in-use": "Another program is using the microphone. Close it and try again.",
-  "failed-here": "Listening on this PC failed. Close Trevoci, wait a minute and start it again. You can still type.",
-  "not-allowed": "Trevoci may not use the microphone. Click the icon at the left of the address or title bar and allow it.",
+  "failed-here": "Listening on this PC failed. Close Orbish, wait a minute and start it again. You can still type.",
+  "not-allowed": "Orbish may not use the microphone. Click the icon at the left of the address or title bar and allow it.",
   "service-not-allowed": "This browser does not recognize speech here. Choose the other browser in Settings.",
   network: "The browser's speech recognition needs the internet. You can still type.",
   "language-not-supported": "This browser does not recognize this language. Choose the other browser in Settings.",
@@ -119,7 +119,7 @@ const normal = (tag) => tag.replace("_", "-").toLowerCase();
 const isNatural = (v) => /natural/i.test(v.name) && !/undefined/i.test(v.name);
 const SUITED = { it: ["Isabella", "Elsa"], fr: ["Remy", "Henri"], zh: ["Xiaoxiao", "Xiaoyi"] };
 
-/** The name of the tutors' voices that run on this PC. */
+/** What stands for the tutors' voices on this PC in the saved settings: the app's first name. */
 export const OWN = "Trevoci";
 let own = false;
 export const useOwnVoices = (ready) => (own = ready);
@@ -371,7 +371,7 @@ const playInBrowser = (text, voice, rate, onPlaying) =>
   });
 
 const askHere = (body, signal) =>
-  fetch("/speak", { method: "POST", headers: { "content-type": "application/json", "x-trevoci": "1" }, body: JSON.stringify(body), signal });
+  fetch("/speak", { method: "POST", headers: { "content-type": "application/json", "x-orbish": "1" }, body: JSON.stringify(body), signal });
 
 let ahead = null; // { key, sound }: the next part, prepared while this one plays
 

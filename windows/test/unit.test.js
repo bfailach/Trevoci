@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as store from "../web/store.js";
-import { caught, compare, sameWords } from "../web/compare.js";
+import { amend, caught, compare, sameWords } from "../web/compare.js";
+import { halves, letters } from "../web/poster.js";
 import { complicationNote, partialField, recent, systemPrompt } from "../web/tutor.js";
 import { FEELINGS, mark, stage } from "../web/stage.js";
 import { SCENES } from "../web/languages.js";
@@ -42,6 +43,22 @@ test("only the words that a correction changes are out of focus", () => {
   assert.equal(off("Un café, un thé", "Un café, du thé", "fr"), "Un café, [un] thé");
   assert.equal(off("我吃面条昨天", "我昨天吃面条", "zh"), "我吃面条[昨天]");
   assert.equal(off("我买苹果", "我买了苹果", "zh"), "我买苹果");
+});
+
+test("a correction is one line, with the mistake before what replaces it", () => {
+  const show = (...args) => amend(...args)?.map(({ kind, text }) => ({ out: `[-${text}]`, in: `[+${text}]`, kept: text })[kind]).join("");
+  assert.equal(show("Ieri ho andato al mercato.", "Ieri sono andato al mercato.", "it"), "Ieri [-ho] [+sono] andato al mercato.");
+  assert.equal(show("je vais au marché demain matin", "Demain, je vais au marché.", "fr"), "[+Demain], je vais au marché [-demain matin].");
+  assert.equal(show("我吃面条昨天", "我昨天吃了面条。", "zh"), "我[+昨天]吃[+了]面条[-昨天]。");
+  assert.equal(show("ciao", "Ieri sono andato al mercato.", "it"), undefined);
+});
+
+test("a title is cut into halves that stand on both sides of the orb", () => {
+  assert.deepEqual(halves("Order lunch"), ["Order", "lunch"]);
+  assert.deepEqual(halves("Bargain at the market"), ["Bargain at", "the market"]);
+  assert.deepEqual(halves("Downloading"), ["Downloading", ""]);
+  assert.equal(letters("lunch"), 5);
+  assert.equal(letters("the market"), 6);
 });
 
 test("punctuation, capitals and accents are not mistakes, words are", () => {

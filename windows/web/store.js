@@ -63,7 +63,7 @@ let saving = Promise.resolve();
 export function save() {
   const body = JSON.stringify(state);
   saving = saving
-    .then(() => fetch("/data", { method: "PUT", headers: { "x-trevoci": "1" }, body }))
+    .then(() => fetch("/data", { method: "PUT", headers: { "x-orbish": "1" }, body }))
     .then((response) => {
       if (!response.ok) throw new Error(`saving failed: ${response.status}`);
     })
@@ -78,7 +78,7 @@ export const exportData = () => JSON.stringify(state);
 
 export function importData(text) {
   const data = JSON.parse(text);
-  if (data?.version !== 1 || !data.languages) throw new Error("not a Trevoci backup");
+  if (data?.version !== 1 || !data.languages) throw new Error("not an Orbish backup");
   state = merge(data);
   save();
 }
