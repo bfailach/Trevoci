@@ -124,10 +124,15 @@ await page.waitForSelector("text=3.0 of 8.0 GB");
 await shot("2-downloading");
 await tap("skipVoices");
 await page.waitForSelector("text=Ciao!");
-// The light in the orb moves.
 await page.waitForFunction(() => document.querySelector(".orb.live canvas").width > 100);
-await page.waitForTimeout(300);
-assert.notEqual(await page.locator(".face").getAttribute("style"), await page.waitForTimeout(200).then(() => page.locator(".face").getAttribute("style")));
+// At rest its light moves, while the face stands still.
+await page.waitForTimeout(1500);
+const resting = async () => [await page.locator(".orb").screenshot(), await page.locator(".face").getAttribute("style")];
+const [light, place] = await resting();
+await page.waitForTimeout(700);
+const [later, samePlace] = await resting();
+assert.ok(!light.equals(later));
+assert.equal(place, samePlace);
 for (const id of ["it", "fr", "zh"]) {
   await page.click(`.languages [data-arg="${id}"]`);
   await page.click("text=/^Meet /");
