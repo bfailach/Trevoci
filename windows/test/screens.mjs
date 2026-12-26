@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -63,13 +63,31 @@ const ollama = createServer(async (request, response) => {
   response.end();
 }).listen(11434, "127.0.0.1");
 
-const home = mkdtempSync(join(tmpdir(), "trevoci-"));
+const launch = (folder) => spawn(process.execPath, ["main.mjs"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, APPDATA: folder, LOCALAPPDATA: folder, ORBISH_NO_WINDOW: "1" } });
+async function answering() {
+  for (let i = 0; i < 50; i++) if (await fetch(`${PAGE}/status`).then(() => true, () => new Promise((r) => setTimeout(r, 100)))) return;
+}
+
+// What was kept under the former name, Trevoci, comes along.
+const former = mkdtempSync(join(tmpdir(), "orbish-former-"));
+mkdirSync(join(former, "Trevoci", "voices", "some-voice"), { recursive: true });
+writeFileSync(join(former, "Trevoci", "data.json"), '{"version":1,"languages":{}}');
+const moved = launch(former);
+await answering();
+assert.equal(await fetch(`${PAGE}/data`).then((r) => r.text()), '{"version":1,"languages":{}}');
+assert.ok(existsSync(join(former, "Trevoci", "data.json")));
+assert.ok(existsSync(join(former, "Orbish", "voices", "some-voice")));
+assert.ok(!existsSync(join(former, "Trevoci", "voices")));
+moved.kill();
+await new Promise((resolve) => moved.on("exit", resolve));
+
+const home = mkdtempSync(join(tmpdir(), "orbish-"));
 // The helper model's lines come last, and must not hide that the main one is split.
 mkdirSync(join(home, "Ollama"));
 writeFileSync(join(home, "Ollama", "server.log"), ["srv    load_model: loading model 'x'", "load_tensors: offloaded 20/49 layers to GPU", "load_tensors: offloaded 5/5 layers to GPU"].join("\r\n"));
-const app = spawn(process.execPath, ["main.mjs"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, APPDATA: home, LOCALAPPDATA: home, TREVOCI_NO_WINDOW: "1" } });
+const app = launch(home);
 const ended = new Promise((resolve) => app.on("exit", resolve));
-for (let i = 0; i < 50; i++) if (await fetch(`${PAGE}/status`).then(() => true, () => new Promise((r) => setTimeout(r, 100)))) break;
+await answering();
 
 // Other websites must not reach the data or the model.
 const { request } = await import("node:http");
@@ -77,8 +95,8 @@ const withHost = (host) => new Promise((resolve) => request({ host: "127.0.0.1",
 assert.equal(await withHost("evil.example:47813"), 403);
 assert.equal((await fetch(`${PAGE}/data`, { method: "PUT", body: "{}" })).status, 403);
 assert.equal((await fetch(`${PAGE}/api/chat`, { method: "POST", body: "{}" })).status, 403);
-assert.equal((await fetch(`${PAGE}/data`, { method: "PUT", body: "{half", headers: { "x-trevoci": "1" } })).status, 400);
-assert.equal((await fetch(`${PAGE}/api/delete`, { method: "POST", body: "{}", headers: { "x-trevoci": "1" } })).status, 405);
+assert.equal((await fetch(`${PAGE}/data`, { method: "PUT", body: "{half", headers: { "x-orbish": "1" } })).status, 400);
+assert.equal((await fetch(`${PAGE}/api/delete`, { method: "POST", body: "{}", headers: { "x-orbish": "1" } })).status, 405);
 
 const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--enable-unsafe-swiftshader"] });
 const problems = [];
@@ -241,7 +259,7 @@ await shot("10-settings");
 await page.locator("#browser").scrollIntoViewIfNeeded();
 await shot("10-settings-more");
 
-const saved = JSON.parse(readFileSync(join(home, "Trevoci", "data.json"), "utf8"));
+const saved = JSON.parse(readFileSync(join(home, "Orbish", "data.json"), "utf8"));
 assert.deepEqual(saved.languages.zh.facts, ["Likes noodles."]);
 assert.equal(saved.languages.zh.sessions.length, 1);
 turn = 0;

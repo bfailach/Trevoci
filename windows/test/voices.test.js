@@ -11,7 +11,7 @@ import { fetchModel, prepare, wav } from "../voices.mjs";
 const packed = Buffer.from("QlpoOTFBWSZTWeapx08AAJF7gMmAAAJAAf2AEQB4LF5ACAggAHISpGmhiANNA9TagkiU/VBtTTNTTyjJg41LgdAFavCSEYYfyhcFC8mdw8MJA4DKc83bEgFAwItaQjzOKDGNYJOW7EmDj6hMa33YRCzx7igopQUxLhjA/F3JFOFCQ5qnHTw=", "base64");
 
 test("a voice is unpacked only when its checksum is right", async (t) => {
-  const folder = mkdtempSync(join(tmpdir(), "trevoci-voices-"));
+  const folder = mkdtempSync(join(tmpdir(), "orbish-voices-"));
   await prepare(folder);
   const server = createServer((_, response) => response.end(packed));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

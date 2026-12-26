@@ -1,21 +1,25 @@
-# Trevoci for Windows
+# Orbish for Windows
 
 A personal spoken tutor for Italian, French and Mandarin. The language model
 runs on this PC, so there is no account, key or fee. One glass orb with a pixel face
 speaks for the three tutors: Nerina, Bastien and Lin Yue. The tutors, artwork, scenes and
 prompts are original.
 
+It was called Trevoci up to version 0.13. The first start of Orbish copies the learning data and
+moves the downloaded voices from there, so nothing is lost or downloaded again. Close Trevoci
+first. Its folder can be deleted afterwards.
+
 ## Set up
 
 1. Update the graphics driver with AMD Software: Adrenalin Edition.
 2. Install Ollama from <https://ollama.com/download/windows>. No account is needed.
-3. Nothing else is needed. Trevoci opens in Microsoft Edge, which has the most natural
+3. Nothing else is needed. Orbish opens in Microsoft Edge, which has the most natural
    voices for the three languages, free and without a key. Settings can switch it to
    Google Chrome.
-4. Extract the whole zip into a folder, then open `Trevoci.cmd` there. Windows may ask you
+4. Extract the whole zip into a folder, then open `Orbish.cmd` there. Windows may ask you
    to confirm, because the file came from the internet. A small text window stays open
-   behind Trevoci while it runs.
-5. Press Download when Trevoci offers the language model (about 8 GB, once).
+   behind Orbish while it runs.
+5. Press Download when Orbish offers the language model (about 8 GB, once).
    The tutors also have voices that run on this PC (about 0.5 GB, once). They sound less
    natural and are only needed in Chrome or without the internet. Settings downloads them.
 6. Press Download listening for this PC, once for Chinese (about 160 MB) and once for Italian
@@ -68,13 +72,13 @@ Settings switches the sounds and the movement off.
   has a helper model, it can say 100% GPU when that is not so.
 - **A voice sounds artificial.** In Settings, choose one whose name contains Natural. Only
   Edge offers them, and they need the internet.
-- **Trevoci does not understand you.** Download listening for this PC, offered on the first
+- **Orbish does not understand you.** Download listening for this PC, offered on the first
   screen and in Settings for the language chosen there.
 - **It still does not understand you.** In Settings, Copy a performance report says how the last
   attempt to listen ended.
 - **A language stays silent.** In Settings, download the tutors' own voices. No Windows
   voice is needed.
-- **Trevoci does not open.** The text window says why.
+- **Orbish does not open.** The text window says why.
 
 ## What leaves this PC
 
@@ -84,7 +88,7 @@ Edge also sends the tutor's sentences to Microsoft to speak them. In Chrome, Goo
 place. For privacy, download listening and choose the tutor's voice "on this PC" in Settings.
 Those send nothing.
 
-Learning data is in `%APPDATA%\Trevoci\data.json`. Trevoci accepts connections only from
+Learning data is in `%APPDATA%\Orbish\data.json`. Orbish accepts connections only from
 this PC.
 
 ## Limits
@@ -93,7 +97,7 @@ this PC.
   correction as good advice, not as a rule book.
 - Say it again shows which words were recognized. It is not a pronunciation score, and a
   Mandarin tone error can go unnoticed when context gives the word away.
-- Trevoci draws your tones but does not say whether they are right. A judge was tried: a small
+- Orbish draws your tones but does not say whether they are right. A judge was tried: a small
   network that hears only the pitch, loudness and timing. On 945 recordings of native speakers
   reading sentences ([FLEURS](https://huggingface.co/datasets/google/fleurs), kept out of its
   training) it named 61% of the tones correctly. Set to call 5% of right tones wrong, which is
@@ -102,7 +106,7 @@ this PC.
 
 ## How it is put together
 
-There is no Trevoci program file. `Trevoci.cmd` starts the official, signed Node.js program
+There is no Orbish program file. `Orbish.cmd` starts the official, signed Node.js program
 in `node/`, which runs the readable code in `app/`:
 
 - `main.mjs` is the server that only this PC can reach.
@@ -114,7 +118,9 @@ in `node/`, which runs the readable code in `app/`:
 - `web/` is the interface: `tutor.js` (prompts and model calls), `voice.js` (speech),
   `microphone.js` and `recorder.js` (recording for the recognition on this PC),
   `store.js` (learning data), `compare.js` (say it again, and what a correction changed),
-  `poster.js` (the large titles), `stage.js` (the orb and its faces), `encounters.js` (what random encounters are made of and who returns), `drill.js` (the
+  `poster.js` (the large titles), `icons.js` (the icons and flags),
+  `stage.js` (the orb and its faces), `encounters.js` (what random encounters are made of and
+  who returns), `drill.js` (the
   practice of a mistake).
   `orb-dawn.webp` was rendered beforehand, so that the orb takes almost nothing from the
   graphics card, which the language model needs.

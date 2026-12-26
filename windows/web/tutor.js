@@ -116,7 +116,7 @@ export function partialField(json, field) {
 
 export class TutorError extends Error {}
 
-const HEADERS = { "content-type": "application/json", "x-trevoci": "1" };
+const HEADERS = { "content-type": "application/json", "x-orbish": "1" };
 
 /** Sends a request to Ollama and yields each JSON line of the answer. */
 async function* lines(path, body, signal) {
@@ -125,7 +125,7 @@ async function* lines(path, body, signal) {
     response = await fetch(path, { method: "POST", headers: HEADERS, body: JSON.stringify(body), signal });
   } catch (error) {
     if (error.name === "AbortError") throw error;
-    throw new TutorError("Trevoci is no longer running. Close this window and start it again.");
+    throw new TutorError("Orbish is no longer running. Close this window and start it again.");
   }
   if (response.status === 502) throw new TutorError("Ollama is not running. Start it, then try again.");
   if (!response.ok) {

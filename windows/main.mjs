@@ -1,11 +1,11 @@
-// Trevoci for Windows. A small server for a browser window on this PC: it holds
+// Orbish for Windows. A small server for a browser window on this PC: it holds
 // the interface, keeps the learning data in a file, passes requests to the
 // language model in Ollama, and speaks for the tutors. Nothing here listens
 // beyond this PC.
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
@@ -15,7 +15,7 @@ import { placement } from "./placement.mjs";
 import * as tones from "./tones.mjs";
 import * as voices from "./voices.mjs";
 
-const VERSION = "0.13.0";
+const VERSION = "0.14.0";
 const PORT = 47813;
 const PAGE = `http://localhost:${PORT}`;
 const OLLAMA = "http://127.0.0.1:11434";
@@ -28,7 +28,8 @@ const LINGERING = 30_000;
 const WEB = fileURLToPath(new URL("web", import.meta.url));
 const roaming = process.env.APPDATA ?? join(homedir(), ".config");
 const local = process.env.LOCALAPPDATA ?? join(homedir(), ".cache");
-const DATA = join(roaming, "Trevoci", "data.json");
+const DATA = join(roaming, "Orbish", "data.json");
+const FORMER = "Trevoci"; // the app's name up to 0.13
 
 // ---- Web server --------------------------------------------------------------
 
@@ -72,9 +73,10 @@ const json = (response, value) => answer(response, 200, JSON.stringify(value), "
  * header without permission, which is never given.
  */
 async function handle(request, response) {
+  await ready;
   if (![`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(request.headers.host)) return answer(response, 403, "unknown host");
-  if (request.method !== "GET" && !request.headers["x-trevoci"]) return answer(response, 403, "missing header");
-  response.setHeader("X-Trevoci", VERSION);
+  if (request.method !== "GET" && !request.headers["x-orbish"]) return answer(response, 403, "missing header");
+  response.setHeader("X-Orbish", VERSION);
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Content-Security-Policy", "default-src 'self'; media-src blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
@@ -148,7 +150,7 @@ async function writeData(request, response) {
 let windows = 0;
 let closing = setTimeout(quit, OPENING);
 
-/** Stays open for as long as a Trevoci window does. When the last one has been gone for a while, the program ends. */
+/** Stays open for as long as a Orbish window does. When the last one has been gone for a while, the program ends. */
 function holdWindow(_, response) {
   response.writeHead(200, { "Content-Type": "text/event-stream" });
   response.flushHeaders();
@@ -314,7 +316,7 @@ async function quit() {
   process.exit(0);
 }
 
-/** Opens Trevoci in the other browser now, as chosen in Settings. */
+/** Opens Orbish in the other browser now, as chosen in Settings. */
 async function switchBrowser(request, response) {
   const ask = await readJSON(request, 1 << 10);
   if (!Object.hasOwn(BROWSERS, ask?.browser)) return answer(response, 400, "not a known browser");
@@ -331,7 +333,7 @@ const chosenBrowser = () => readFile(DATA, "utf8").then((data) => JSON.parse(dat
 
 /** Both browsers recognize speech. Edge comes first, because it also has natural voices. */
 function openWindow(chosen) {
-  if (process.env.TREVOCI_NO_WINDOW || process.platform !== "win32") return console.log(`Open ${PAGE}`);
+  if (process.env.ORBISH_NO_WINDOW || process.platform !== "win32") return console.log(`Open ${PAGE}`);
   const start = (path, ...args) => spawn(path, args, { detached: true, stdio: "ignore" }).on("error", (error) => console.error(`Open ${PAGE} in Edge or Chrome.`, error.message)).unref();
   const roots = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map((name) => process.env[name]).filter(Boolean);
   const browser = (chosen === "chrome" ? [BROWSERS.chrome, BROWSERS.edge] : [BROWSERS.edge, BROWSERS.chrome])
@@ -342,21 +344,47 @@ function openWindow(chosen) {
 }
 
 async function alreadyRunning() {
-  const running = await fetch(`${PAGE}/status`, { signal: AbortSignal.timeout(3000) }).then((r) => r.headers.get("x-trevoci"), () => null);
+  const running = await fetch(`${PAGE}/status`, { signal: AbortSignal.timeout(3000) }).then((r) => r.headers.get("x-orbish") ?? r.headers.get(`x-${FORMER}`), () => null);
   if (running === VERSION) {
     openWindow(await chosenBrowser());
     process.exit(0);
   }
   console.error(running
-    ? "Another version of Trevoci is still open. Close its window, wait a minute, then start this one again."
-    : `Trevoci could not start, because another program is using port ${PORT}.`);
+    ? "Another version of Orbish, or Trevoci, is still open. Close its window, wait a minute, then start this one again."
+    : `Orbish could not start, because another program is using port ${PORT}.`);
   process.exit(1);
 }
 
-await mkdir(join(roaming, "Trevoci"), { recursive: true });
-const speechFolder = join(local, "Trevoci", "voices");
-await voices.prepare(speechFolder);
-await hearing.prepare(speechFolder);
+/** Takes over what was kept under the former name. The learning data is copied, and the large voices are moved. */
+async function moveIn() {
+  await mkdir(join(roaming, "Orbish"), { recursive: true });
+  const data = join(roaming, FORMER, "data.json");
+  if (!existsSync(DATA) && existsSync(data)) {
+    await copyFile(data, `${DATA}.part`);
+    await rename(`${DATA}.part`, DATA);
+  }
+  const speech = join(local, "Orbish", "voices");
+  const former = join(local, FORMER, "voices");
+  if (existsSync(speech) || !existsSync(former)) return speech;
+  try {
+    await mkdir(join(local, "Orbish"), { recursive: true });
+    await rename(former, speech);
+    return speech;
+  } catch (error) {
+    console.warn("The voices stay in their former folder for now.", error.message);
+    return former;
+  }
+}
+
+/** Everything the requests need. It starts once the port is ours, so that no other version is running. */
+async function prepare() {
+  const speech = await moveIn();
+  await voices.prepare(speech);
+  await hearing.prepare(speech);
+}
+
+let begin;
+const ready = new Promise((resolve) => (begin = resolve)).then(prepare);
 
 const server = http.createServer((request, response) => {
   handle(request, response).catch((error) => {
@@ -370,6 +398,8 @@ server.on("error", (error) => {
   throw error;
 });
 server.listen(PORT, "127.0.0.1", async () => {
+  begin();
+  await ready;
   startOllama();
   openWindow(await chosenBrowser());
 });
